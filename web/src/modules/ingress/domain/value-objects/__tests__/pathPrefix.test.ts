@@ -42,6 +42,27 @@ describe('prefijo de una regla de ruta', () => {
 		expect(thrown).toMatchObject({ field: 'routes[2].prefix', message: text })
 	})
 
+	// Los espacios son los de Go `unicode.IsSpace`, no los de `\s` de JavaScript.
+	it.each([
+		['\u000b', 'VT'],
+		['\u0085', 'NEL'],
+		['\u00a0', 'NBSP'],
+		['\u1680', 'OGHAM'],
+		['\u2000', 'EN QUAD'],
+		['\u200a', 'HAIR SPACE'],
+		['\u2028', 'LINE SEPARATOR'],
+		['\u2029', 'PARAGRAPH SEPARATOR'],
+		['\u202f', 'NNBSP'],
+		['\u205f', 'MMSP'],
+		['\u3000', 'IDEOGRAPHIC SPACE'],
+	])('%j (%s) es un espacio, como en Go', (space) => {
+		expect(pathPrefixProblem(`/a${space}b`)).toBe('reserved')
+	})
+
+	it('U+FEFF no es un espacio para Go: el prefijo es válido', () => {
+		expect(pathPrefixProblem('/a\ufeffb')).toBeNull()
+	})
+
 	it('no recorta espacios: " /a" es como lo ve el backend', () => {
 		expect(pathPrefixProblem(' /a')).toBe('no_leading_slash')
 		expect(pathPrefixProblem('/a ')).toBe('reserved')

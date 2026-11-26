@@ -25,7 +25,9 @@ export const PATH_PREFIX_TEXT: Readonly<Record<PathPrefixProblem, string>> = {
 }
 
 // `?`, `#`, `*`, `{`, `}` (Caddy los lee como comodín o placeholder) y cualquier espacio.
-const RESERVED = /[?#*{}\s]/
+// Los espacios son exactamente los de Go `unicode.IsSpace` (no `\s`, que suma U+FEFF y no
+// tiene U+0085).
+const RESERVED = /[?#*{}\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/
 
 export function pathPrefixProblem(raw: string): PathPrefixProblem | null {
 	if (!raw.startsWith('/')) return 'no_leading_slash'

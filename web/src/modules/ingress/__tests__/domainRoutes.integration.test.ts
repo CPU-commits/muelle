@@ -6,7 +6,8 @@ import { ingressDb } from '@/mocks/db/ingress'
 import { server } from '@/mocks/server'
 import { http as client } from '@/shared/data/http/client'
 import { ApiError } from '@/shared/data/http/errors'
-import { ValidationError } from '@/shared/domain'
+import { ConflictError, ValidationError } from '@/shared/domain'
+import { appRefFrom, catalogUseCases } from '@/modules/catalog'
 import { ingressUseCases } from '../container'
 import { type AppRef, asHostname, DomainNotFound } from '../domain'
 
@@ -111,7 +112,43 @@ describe('rutas de un dominio', () => {
 				{ ...route, path_prefix: '/a' },
 			]),
 		).rejects.toMatchObject({ message: 'routes[1].path_prefix: está repetido' })
-		await expect(client.put(ROUTES_PATH, { body: {} })).rejects.toBeInstanceOf(ApiError)
+		// Los espacios de Go (`unicode.IsSpace`): U+0085 sí, U+FEFF no.
+		await expect(put([{ ...route, path_prefix: '/a\u0085b' }])).rejects.toMatchObject({
+			status: 422,
+			message: 'routes[0].path_prefix: no puede tener ?, #, *, {, } ni espacios',
+		})
+		await expect(put([{ ...route, path_prefix: '/a\ufeffb' }])).resolves.toBeDefined()
+		// `routes` ausente o null: el mismo texto que el backend.
+		for (const body of [{}, { routes: null }]) {
+			const missing = client.put(ROUTES_PATH, { body })
+			await expect(missing).rejects.toBeInstanceOf(ApiError)
+			await expect(missing).rejects.toMatchObject({
+				status: 422,
+				code: 'invalid',
+				message: 'routes: es obligatorio: [] borra todas las reglas',
+			})
+		}
+	})
+
+	it('una app que es destino de una regla no se borra', async () => {
+		const nats = appRefFrom('auditfy', 'staging', 'nats')
+		// Sin dominios propios: lo único que la retiene es la regla.
+		for (const domain of await ingressUseCases.listDomains(nats)) {
+			await ingressUseCases.removeDomain({ app: nats, hostname: domain.hostname })
+		}
+		await ingressUseCases.replaceDomainRoutes({
+			app: APP,
+			hostname: HOST,
+			routes: [{ pathPrefix: '/events', app: 'nats', service: 'nats', port: '4222' }],
+		})
+
+		const blocked = catalogUseCases.deleteApp(nats)
+		await expect(blocked).rejects.toBeInstanceOf(ConflictError)
+		await expect(blocked).rejects.toMatchObject({ name: 'AppHasDomains' })
+
+		// Sin la regla, se borra.
+		await ingressUseCases.replaceDomainRoutes({ app: APP, hostname: HOST, routes: [] })
+		await expect(catalogUseCases.deleteApp(nats)).resolves.toBeUndefined()
 	})
 
 	it('un dominio de otra app es DomainNotFound', async () => {

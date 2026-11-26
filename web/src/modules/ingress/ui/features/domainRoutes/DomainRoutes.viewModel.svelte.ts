@@ -82,8 +82,12 @@ export class DomainRoutesViewModel {
 		return this.routes.isPending
 	}
 
+	/**
+	 * Solo si todavía no hay reglas: con las reglas cargadas, una recarga que falla deja la
+	 * lista (y el editor, con lo escrito) como estaba.
+	 */
 	get loadError(): unknown {
-		return this.routes.error
+		return this.routes.data === undefined ? this.routes.error : null
 	}
 
 	get list(): readonly DomainRoute[] {

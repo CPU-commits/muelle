@@ -179,6 +179,8 @@ export function removeDomainMutation(client: QueryClient) {
 			client.setQueryData<readonly AppDomain[]>(ingressKeys.domains(ref.app), (current) =>
 				current?.filter((domain) => domain.hostname !== ref.hostname),
 			)
+			// Sus reglas se borraron con él: si se vuelve a agregar, no aparecen las viejas.
+			client.removeQueries({ queryKey: ingressKeys.routes(ref.app, ref.hostname) })
 			return refreshAfterChange(client, ref.app)
 		},
 	}

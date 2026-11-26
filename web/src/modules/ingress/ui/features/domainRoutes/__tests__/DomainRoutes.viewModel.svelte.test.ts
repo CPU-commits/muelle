@@ -238,4 +238,20 @@ describe('DomainRoutesViewModel', () => {
 		vm.retryLoad()
 		await vi.waitFor(() => expect(vm.list).toEqual([CONNECTIONS, WEBHOOKS]))
 	})
+
+	it('si falla una recarga mientras se edita, el editor sigue con lo escrito', async () => {
+		const vm = await mounted()
+		vm.startEdit()
+		vm.setField(0, 'prefix', '/cambiado')
+		mocks.listDomainRoutes.mockRejectedValueOnce(new UnavailableError('caído'))
+
+		void vm.routes.refetch()
+		await vi.waitFor(() => expect(vm.routes.isError).toBe(true))
+
+		// Con reglas ya cargadas, el error de una recarga no es un error de carga.
+		expect(vm.loadError).toBeNull()
+		expect(vm.editing).toBe(true)
+		expect(vm.drafts[0]?.pathPrefix).toBe('/cambiado')
+		expect(vm.list).toEqual([CONNECTIONS, WEBHOOKS])
+	})
 })

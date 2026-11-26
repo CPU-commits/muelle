@@ -130,7 +130,14 @@ function checkTarget(
 function pathPrefixProblem(prefix: string): string | null {
 	if (!prefix.startsWith('/')) return 'tiene que empezar con /'
 	if (prefix === '/') return '/ solo no es una regla: es el destino del dominio'
-	if (/[?#*{}\s]/.test(prefix)) return 'no puede tener ?, #, *, {, } ni espacios'
+	// Los espacios de Go `unicode.IsSpace` (no `\s`: suma U+FEFF y no tiene U+0085).
+	if (
+		/[?#*{}\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/.test(
+			prefix,
+		)
+	) {
+		return 'no puede tener ?, #, *, {, } ni espacios'
+	}
 	if (prefix.includes('//')) return 'no puede tener //'
 	if (prefix.endsWith('/')) return 'no puede terminar con /'
 	const segments = prefix.slice(1).split('/')
@@ -164,7 +171,7 @@ function parseRoutes(params: Params, body: Record<string, unknown>): MockRoute[]
 	const unknownKey = Object.keys(body).find((key) => key !== 'routes')
 	if (unknownKey) return apiError(400, 'invalid_json', `campo desconocido "${unknownKey}"`)
 	if (body.routes === undefined || body.routes === null) {
-		return invalid('routes', 'es obligatorio')
+		return invalid('routes', 'es obligatorio: [] borra todas las reglas')
 	}
 	if (!Array.isArray(body.routes) || !body.routes.every(isRoute)) {
 		return apiError(400, 'invalid_json', 'el cuerpo no tiene la forma esperada')
