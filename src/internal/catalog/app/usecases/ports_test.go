@@ -156,3 +156,43 @@ func TestDeleteAppWithDomainsFails(t *testing.T) {
 		t.Fatalf("sin chequeo: %v", err)
 	}
 }
+
+// Una app que es destino de una regla de ruta de un dominio (de otra app) no
+// se borra, con el mismo error que una app con dominios (409 not_empty). Su
+// stack no se toca.
+func TestDeleteAppRouteTargetFails(t *testing.T) {
+	e, f := newEnvWithDocker(t)
+	e.seedStage()
+	ctx := e.ctx()
+	e.createService("backend", "x:1")
+	e.createService("extractor", "x:1")
+	for _, q := range []string{
+		`INSERT INTO domains (app_id, hostname, target_service, target_port, tls_mode, created_at, updated_at)
+		VALUES ((SELECT id FROM apps WHERE slug = 'backend'), 'api.aumi.cl', 'backend', 3000, 'http', 0, 0)`,
+		`INSERT INTO domain_routes (domain_id, path_prefix, app_id, target_service, target_port)
+		VALUES ((SELECT id FROM domains), '/connections', (SELECT id FROM apps WHERE slug = 'extractor'), 'extractor', 8080)`,
+	} {
+		if _, err := e.db.Conn(ctx).ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantErr(t, NewDeleteApp(e.d).Execute(ctx, "auditfy", "staging", "extractor"), srepo.ErrNotEmpty)
+	if slices.Contains(f.Calls(), "rm auditfy/staging/extractor") {
+		t.Fatal("no debió tocar el stack")
+	}
+	// Sin el chequeo (Domains nil), la clave foránea igual lo impide.
+	e.d.Domains, e.d.Runtime = nil, nil
+	if err := NewDeleteApp(e.d).Execute(ctx, "auditfy", "staging", "extractor"); !errors.Is(err, srepo.ErrNotEmpty) {
+		t.Fatalf("sin chequeo: %v", err)
+	}
+	if _, err := NewGetApp(e.d).Execute(ctx, "auditfy", "staging", "extractor"); err != nil {
+		t.Fatalf("la app debe seguir: %v", err)
+	}
+	// Sin la regla, se borra.
+	if _, err := e.db.Conn(ctx).ExecContext(ctx, `DELETE FROM domain_routes`); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewDeleteApp(e.d).Execute(ctx, "auditfy", "staging", "extractor"); err != nil {
+		t.Fatal(err)
+	}
+}

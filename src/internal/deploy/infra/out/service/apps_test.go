@@ -161,3 +161,50 @@ func TestDomainTargetsByApp(t *testing.T) {
 		t.Fatalf("app sin dominios: %#v %v (tiene que ser [] sin error)", got, err)
 	}
 }
+
+// Las reglas de ruta que apuntan a la app (de cualquier dominio) también son
+// destinos: el render las valida como a un dominio, con la regla en el nombre.
+func TestDomainTargetsByAppIncludesRoutes(t *testing.T) {
+	db := sqlitetest.New(t)
+	apiID, infraID := seedApps(t, db)
+	dom := exec(t, db, `INSERT INTO domains (app_id, hostname, target_service, target_port, tls_mode, created_at, updated_at)
+		VALUES (?, 'api.example.com', 'api', 3000, 'http', ?, ?)`, apiID, sqlite.Millis(t0), sqlite.Millis(t0))
+	exec(t, db, `INSERT INTO domains (app_id, hostname, target_service, target_port, tls_mode, created_at, updated_at)
+		VALUES (?, 'grafana.example.com', 'grafana', 3000, 'http', ?, ?)`, infraID, sqlite.Millis(t0), sqlite.Millis(t0))
+	for _, r := range []struct {
+		prefix, svc string
+		port        int
+		app         int64
+	}{
+		{"/webhooks", "worker", 9000, infraID},
+		{"/connections", "web", 8080, infraID},
+		{"/v1", "api", 3001, apiID},
+	} {
+		exec(t, db, `INSERT INTO domain_routes (domain_id, path_prefix, app_id, target_service, target_port) VALUES (?, ?, ?, ?, ?)`,
+			dom, r.prefix, r.app, r.svc, r.port)
+	}
+	targets := NewDomainTargets(db)
+	got, err := targets.ByApp(context.Background(), infraID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []service.DomainTarget{
+		{Hostname: "api.example.com (ruta /connections)", Service: "web", Port: 8080},
+		{Hostname: "api.example.com (ruta /webhooks)", Service: "worker", Port: 9000},
+		{Hostname: "grafana.example.com", Service: "grafana", Port: 3000},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ByApp:\n got %+v\nwant %+v", got, want)
+	}
+	got, err = targets.ByApp(context.Background(), apiID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []service.DomainTarget{
+		{Hostname: "api.example.com", Service: "api", Port: 3000},
+		{Hostname: "api.example.com (ruta /v1)", Service: "api", Port: 3001},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ByApp de la app del dominio:\n got %+v\nwant %+v", got, want)
+	}
+}

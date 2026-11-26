@@ -56,18 +56,20 @@ type Apps interface {
 	MarkDeployed(ctx context.Context, appID int64, at time.Time) error
 }
 
-// DomainTarget es el destino de un dominio de la app (tabla domains, de ingress).
+// DomainTarget es el destino de un dominio de la app (tabla domains, de
+// ingress) o de una regla de ruta que apunta a ella (domain_routes).
 type DomainTarget struct {
+	// Hostname es el del dominio; en una regla, "<hostname> (ruta <prefijo>)".
 	Hostname string
 	Service  string // el nombre corto del servicio en el compose
 	Port     int
 }
 
-// DomainTargets son los destinos de los dominios de una app, que el render
-// valida contra el compose (§6.3). Se leen por SQL: así deploy no depende de
+// DomainTargets son los destinos de los dominios de una app y de las reglas
+// de ruta que apuntan a ella, que el render valida contra el compose (§6.3). Se leen por SQL: así deploy no depende de
 // que ingress esté armado.
 type DomainTargets interface {
-	// ByApp los devuelve ordenados por hostname; [] si no tiene.
+	// ByApp los devuelve ordenados por Hostname; [] si no tiene.
 	ByApp(ctx context.Context, appID int64) ([]DomainTarget, error)
 }
 

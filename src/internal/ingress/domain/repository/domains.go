@@ -23,6 +23,17 @@ type Domains interface {
 	// Update guarda todas las columnas menos id, app_id, hostname y
 	// created_at; repository.ErrNotFound si d.ID no existe.
 	Update(ctx context.Context, d entity.Domain) error
-	// Delete borra el dominio; repository.ErrNotFound si no existe.
+	// Delete borra el dominio, y sus reglas de ruta en cascada;
+	// repository.ErrNotFound si no existe.
 	Delete(ctx context.Context, id int64) error
+
+	// Routes son las reglas de ruta del dominio, por path_prefix; [] si no
+	// tiene (tabla domain_routes).
+	Routes(ctx context.Context, domainID int64) ([]entity.Route, error)
+	// AllRoutes son las reglas de todos los dominios, por id de dominio y,
+	// en cada uno, por path_prefix. Un dominio sin reglas no está.
+	AllRoutes(ctx context.Context) (map[int64][]entity.Route, error)
+	// ReplaceRoutes reemplaza todas las reglas del dominio por rs (en una
+	// transacción, o en la del ctx). No toca la fila del dominio.
+	ReplaceRoutes(ctx context.Context, domainID int64, rs []entity.Route) error
 }

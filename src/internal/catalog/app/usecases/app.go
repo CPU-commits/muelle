@@ -235,14 +235,16 @@ func NewDeleteApp(d Deps) *DeleteApp { return &DeleteApp{d} }
 
 // Execute borra la app: con Runtime, primero su stack (docker stack rm, que
 // hace deploy); después la fila, con sus variables y deploys en cascada. Una
-// app con dominios devuelve ErrNotEmpty sin tocar nada: primero se borran sus
-// dominios, que limpian sus registros de Cloudflare (§9). Si Docker no
-// responde, la app queda y se puede reintentar.
+// app con dominios, o que es destino de una regla de ruta de un dominio,
+// devuelve ErrNotEmpty sin tocar nada: primero se borran sus dominios, que
+// limpian sus registros de Cloudflare (§9), y las reglas que apuntan a ella.
+// Si Docker no responde, la app queda y se puede reintentar.
 //
-// Un dominio creado entre el conteo y el borrado no pasa: la clave foránea
-// (domains.app_id RESTRICT) hace fallar el DELETE, que el repositorio devuelve
-// como ErrNotEmpty (409), no como un error interno. En esa carrera el stack ya
-// se borró y la app queda sin servicios, hasta el próximo deploy.
+// Un dominio o una regla creados entre el conteo y el borrado no pasan: la
+// clave foránea (domains.app_id y domain_routes.app_id RESTRICT) hace fallar
+// el DELETE, que el repositorio devuelve como ErrNotEmpty (409), no como un
+// error interno. En esa carrera el stack ya se borró y la app queda sin
+// servicios, hasta el próximo deploy.
 func (uc *DeleteApp) Execute(ctx context.Context, project, stage, slug string) error {
 	if uc.d.Runtime != nil || uc.d.Domains != nil {
 		a, err := uc.d.Apps.Get(ctx, project, stage, slug)

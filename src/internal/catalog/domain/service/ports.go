@@ -18,7 +18,8 @@ type AppRuntime interface {
 	RemoveApp(ctx context.Context, project, stage, app string) error
 }
 
-// AppDomains cuenta los dominios de una app (tabla domains, de ingress; el
+// AppDomains cuenta los dominios de una app y las reglas de ruta que la
+// tienen de destino (tablas domains y domain_routes, de ingress; el
 // adaptador SQL está en infra/out/service).
 type AppDomains interface {
 	CountByApp(ctx context.Context, appID int64) (int, error)

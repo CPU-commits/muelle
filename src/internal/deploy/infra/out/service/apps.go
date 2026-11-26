@@ -74,7 +74,8 @@ func (r *CatalogApps) MarkDeployed(ctx context.Context, appID int64, at time.Tim
 	return nil
 }
 
-// DomainTargetsReader lee los destinos de la tabla domains (de ingress, §4.1 regla 1).
+// DomainTargetsReader lee los destinos de las tablas domains y domain_routes
+// (de ingress, §4.1 regla 1).
 type DomainTargetsReader struct {
 	db *sqlite.DB
 }
@@ -83,9 +84,17 @@ var _ service.DomainTargets = (*DomainTargetsReader)(nil)
 
 func NewDomainTargets(db *sqlite.DB) *DomainTargetsReader { return &DomainTargetsReader{db: db} }
 
+// ByApp son los destinos de los dominios de la app y de las reglas de ruta
+// (de cualquier dominio) que apuntan a ella. Una regla va como
+// "<hostname> (ruta <prefijo>)": así el error del render la nombra. Ordenados
+// por ese nombre, que deja cada regla después de su dominio.
 func (r *DomainTargetsReader) ByApp(ctx context.Context, appID int64) ([]service.DomainTarget, error) {
 	rows, err := r.db.Conn(ctx).QueryContext(ctx,
-		`SELECT hostname, target_service, target_port FROM domains WHERE app_id = ? ORDER BY hostname`, appID)
+		`SELECT hostname, target_service, target_port FROM domains WHERE app_id = ?
+		UNION ALL
+		SELECT d.hostname || ' (ruta ' || r.path_prefix || ')', r.target_service, r.target_port
+			FROM domain_routes r JOIN domains d ON d.id = r.domain_id WHERE r.app_id = ?
+		ORDER BY 1`, appID, appID)
 	if err != nil {
 		return nil, err
 	}
