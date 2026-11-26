@@ -85,7 +85,7 @@ Los streams (`…/log/stream` y `…/logs`) son `text/event-stream`:
 | `POST/GET {app}/deploys`, `GET {app}/deploys/{id}`, `…/log`, `…/log/stream`, `POST {app}/rollback` | `deploy` | 2 |
 | `GET {app}/status`, `GET {app}/logs` | `deploy` (tiene el cliente de Docker de los servicios) | 2 |
 | `/registries` | `deploy` (son las credenciales de las imágenes) | 2 |
-| `GET/POST {app}/domains`, `PATCH/DELETE {app}/domains/{hostname}`, `POST …/adopt`, `POST …/retry` | `ingress` | 3 |
+| `GET/POST {app}/domains`, `PATCH/DELETE {app}/domains/{hostname}`, `POST …/adopt`, `POST …/retry`, `GET/PUT …/routes` | `ingress` | 3 |
 | `GET /proxy` | `ingress` | 3 |
 | `GET/PATCH /settings` (claves del proxy y el DNS) | `admin`, con el aviso a `ingress` | ya está (etapa de contratos) |
 | `POST /api/v1/mcp` (§8) | `cmd/mcp` (el servidor y el kit de herramientas) y el `infra/in/mcp` de `catalog`, `secrets`, `deploy` e `ingress` (las herramientas de cada uno) | MCP |
@@ -579,7 +579,7 @@ Es solo lectura: viene de la configuración guardada, no de Swarm.
 
 ## 3. Dominios y proxy (Fase 3, módulo `ingress`) · sesión
 
-Ningún endpoint de esta sección acepta tokens (§10.1), salvo `GET {app}/domains` (§3.2), que un token lee en las apps de su alcance, de lectura, con la misma respuesta que una sesión (§8.1). Lo que escribe en un dominio, y `GET /proxy`, siguen siendo de sesión: el estado del proxy puede nombrar los hosts de otros proyectos.
+Ningún endpoint de esta sección acepta tokens (§10.1), salvo `GET {app}/domains` y `GET {app}/domains/{hostname}/routes` (§3.2), que un token lee en las apps de su alcance, de lectura, con la misma respuesta que una sesión (§8.1). Lo que escribe en un dominio, y `GET /proxy`, siguen siendo de sesión: el estado del proxy puede nombrar los hosts de otros proyectos.
 
 ### 3.1 El dominio
 
@@ -651,6 +651,8 @@ Ningún endpoint de esta sección acepta tokens (§10.1), salvo `GET {app}/domai
 | `DELETE {app}/domains/{hostname}` | — | `204` |
 | `POST {app}/domains/{hostname}/adopt` | sin cuerpo (o `{}`) | `200 dominio` |
 | `POST {app}/domains/{hostname}/retry` | sin cuerpo (o `{}`) | `200 dominio` |
+| `GET {app}/domains/{hostname}/routes` · token | — | `200 {"routes": [regla]}`, ordenadas por `path_prefix`. Un token, solo dentro de su alcance (§8.1) |
+| `PUT {app}/domains/{hostname}/routes` | `{"routes": [regla]}`: reemplaza todas; `[]` las borra | `200 {"routes": [regla]}` |
 
 `{hostname}` va url-encoded y tiene que pertenecer a esa app. Si no: `404 not_found`, aunque exista en otra. En `adopt` y `retry`, un cuerpo que no es vacío ni `{}` es `400 invalid_json`, como en el rollback (§2.7).
 
@@ -690,7 +692,37 @@ Ningún endpoint de esta sección acepta tokens (§10.1), salvo `GET {app}/domai
   - Sin zona: vuelve a buscar la zona, por si se agregó un token o una zona. Si la encuentra, crea los registros como al crear el dominio.
   - Con los certificados de Cloudflare encendidos (§3.7), además reinicia los reintentos del de Origin CA de ese dominio y despierta su reconciliación, sin esperarla. La respuesta trae `origin_ca` con `retry_at` en la hora del pedido si había una falla, y el resultado se ve en un `GET` después.
   - Responde con el estado resultante.
-- **Auditoría:** `domain.create`, `domain.update`, `domain.delete`, `domain.adopt` y `domain.retry`, con target `domain:<hostname>` y details `{"app": "<p>/<s>/<a>"}`.
+#### Reglas de ruta
+
+Un dominio puede repartir sus rutas entre apps del mismo stage. Cada regla es `path_prefix → app + target_service + target_port`:
+
+```json
+{ "path_prefix": "/connections", "app": "extractor", "target_service": "extractor", "target_port": 8080 }
+```
+
+- **Coincidencia por segmento:** `/connections` coincide con `/connections` y con todo lo que está debajo de `/connections/`, pero no con `/connectionsx`. Si coinciden varias, gana el prefijo más largo. Lo que no coincide con ninguna va al destino del dominio (`target_service:target_port` de su app).
+- **La ruta llega completa** al upstream: el prefijo no se recorta.
+- **`app`** es el slug de una app del **mismo proyecto y stage** que el dominio, porque Caddy solo comparte red con ese stage. Una app de otro stage no existe ahí.
+- **La fila del dominio no cambia:** ni `updated_at`, ni el estado, ni el DNS, ni los certificados. Las reglas son solo rutas de Caddy.
+- **Guardar** toma el mismo lock que las demás operaciones sobre dominios y aplica la ruta de Caddy de inmediato, sin deploy. Un fallo de Caddy no hace fallar la petición (se ve en `GET /proxy`). Un `PUT` con las mismas reglas que ya hay (en cualquier orden) no guarda, no le manda nada a Caddy y no audita.
+- **Borrar el dominio** borra sus reglas.
+- **Una app que es destino de alguna regla no se borra:** `409 not_empty`, como una app con dominios (§6). Primero se cambian o se borran esas reglas.
+- **Deploy de la app de destino:** como con un dominio (§6.3), en una app compose el servicio no se verifica al guardar. Lo verifica el render, y el deploy falla con `el dominio <hostname> (ruta <prefijo>) apunta al servicio …`.
+
+**Validación** (`422 invalid`, con el campo `routes[i].<campo>`):
+- `routes` ausente o `null`: `routes: es obligatorio: [] borra todas las reglas`.
+- `path_prefix`, en este orden:
+  - `tiene que empezar con /`;
+  - `/ solo no es una regla: es el destino del dominio`;
+  - `no puede tener ?, #, *, {, } ni espacios`;
+  - `no puede tener //`;
+  - `no puede terminar con /`;
+  - `no puede tener segmentos . ni ..`;
+  - `está repetido` (en la segunda vez que aparece).
+- `app`: `no hay una app "<slug>" en <proyecto>/<stage>`.
+- `target_service` y `target_port`: las mismas reglas que el destino del dominio. En una app de formulario, el servicio es el slug de la app.
+
+- **Auditoría:** `domain.create`, `domain.update`, `domain.delete`, `domain.adopt`, `domain.retry` y `domain.routes` (un `PUT …/routes` que cambió algo), con target `domain:<hostname>` y details `{"app": "<p>/<s>/<a>"}`.
 
 ### 3.3 `GET /proxy` → 200 · sesión
 
@@ -754,6 +786,7 @@ Lo del diseño (§3.1 y §8), con estas precisiones:
   - `client_ip` usa la IP real que resuelve `trusted_proxies` del servidor: los rangos de Cloudflare (`{"source": "static", "ranges": […]}`), con `client_ip_headers: ["CF-Connecting-IP", "X-Forwarded-For"]`. Esos headers solo cuentan si el peer está en esos rangos: un cliente que llega directo no puede poner su IP. Con `trusted_proxies_strict: 1`, `X-Forwarded-For` se lee de derecha a izquierda: cuenta la IP que vio Cloudflare, no una que el cliente puso adelante (solo importa si falta `CF-Connecting-IP`).
   - Es la misma IP que muelle recibe en `X-Real-IP` (`set` la pisa, nunca se reenvía la del cliente) y muestra como `client_ip` en `GET /settings`.
   - Una IP fuera de la lista recibe `403`, y la ruta del panel no se rompe.
+- **Reglas de ruta** (§3.2): por cada hostname, primero una ruta por regla, ordenadas del prefijo más largo al más corto, con `"match": [{"host": ["api.tudominio.cl"], "path": ["/connections", "/connections/*"]}]` y un `reverse_proxy` al servicio de la regla (`<proyecto>_<stage>_<app>_<servicio>:<puerto>`), sin reescribir la ruta, `terminal`. Después va la ruta del host sin `path` (el destino del dominio). Un dominio sin reglas es solo esa ruta, como antes.
 - **Configuración siempre completa**, con `admin.listen` = `naming.CaddyAdminListen` (`unix//run/caddy-admin/admin.sock`).
 - **muelle-caddy**: lo crea y lo recrea `ingress`, solo si `ProxySettings.Enabled(naming.CaddyImageFor(version))`. Si no (desarrollo), ingress no toca Docker por Caddy: no crea el contenedor, `SyncRoutes` devuelve `nil` sin mandar nada, el job `"proxy"` no hace nada y no se verifican certificados. Los registros DNS sí se manejan igual.
   - **Contenedor:** `naming.CaddyContainer`, `--restart unless-stopped`.
@@ -1323,6 +1356,7 @@ Mientras no haya una versión publicada, `0002_deploy.sql` y `0003_ingress.sql` 
 - **0005** (lo pidió el panel): `deploys.routes_warning` (§2.1), 0 o 1. Los deploys que ya había quedan con 1 si son `succeeded` y su log trae la advertencia del paso 7 (§2.11). La migración solo tiene el texto, así que se equivoca en dos casos, los dos raros: uno anterior a la 0005 cuya advertencia no entró en el log (el tope de 256 KB, §2.5) queda con 0, y uno que muelle retomó después de reiniciarse (§1.2), cuyo paso 7 falló la primera vez y anduvo la segunda, queda con 1 aunque Caddy ya tenga sus rutas (su log trae la advertencia y después `rutas de Caddy actualizadas`). Los deploys nuevos guardan el resultado del paso 7 (§2.1). Es nueva, y no un cambio a `0002_deploy.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene deploys.
 - **0006** (los certificados de Cloudflare, §3.7): `origin_ca_certs` (los certificados de Origin CA que emitió muelle, con la clave cifrada con la AAD `origin_ca_certs:private_key:<id>` y su estado, `active` o `retired`) y `origin_ca_hosts` (lo que vio en Cloudflare de cada hostname, y la última falla con su reintento). Es nueva, y no un cambio a `0003_ingress.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene dominios.
 - **0007** (MCP, §8.1): `api_tokens` con `project_id` opcional (`NULL` es "todos los proyectos"), `read_only` y `all_projects`, con dos `CHECK`: sin proyecto si y solo si es de todos los proyectos, y uno de todos los proyectos es de solo lectura y no tiene stage. SQLite no le quita el `NOT NULL` a una columna, así que la tabla se reconstruye y conserva su secuencia de `AUTOINCREMENT` (un id borrado no vuelve). Los tokens que ya había quedan con `read_only = 0` y `all_projects = 0`. Es nueva, y no un cambio a `0001_init.sql`, por lo mismo que la 0004. Entra a `main` después de la 0006: el runner solo aplica las versiones mayores que la última aplicada, y una base que corrió la 0007 nunca aplicaría una 0006 que llega después. La próxima migración nueva es la 0008.
+- **0008** (reglas de ruta, §3.2): `domain_routes`, con `domain_id` en cascada (borrar el dominio borra sus reglas), `app_id` con `ON DELETE RESTRICT` (una app que es destino de una regla no se borra, `409 not_empty`) y `UNIQUE (domain_id, path_prefix)`. Es nueva, por lo mismo que la 0006. La próxima migración nueva es la 0009.
 
 ## 7. Diferencias con lo que supuso el panel
 
@@ -1504,13 +1538,15 @@ Un token de todos los proyectos **no** abre `GET /projects` (listar), que sigue 
 
 Los campos que sume el dominio después también los lee un token, salvo que la rama que los suma los quite para los tokens. Así entran los de Origin CA (`cert_source` y `origin_ca`, con el código y el texto de su error). Nunca puede salir el token de Cloudflare ni la clave privada de un certificado. `POST`, `PATCH`, `DELETE`, `adopt` y `retry` siguen siendo de sesión: `403 token_not_allowed`.
 
+**Las reglas de ruta** (§3.2) siguen la misma regla: `GET {app}/domains/{hostname}/routes` lo lee un token dentro de su alcance, con la misma respuesta que una sesión, y `PUT …/routes` es de sesión (`403 token_not_allowed`).
+
 **La matriz REST**, con el proyecto `p1` (stages `s1` y `s2`) y otro proyecto `p2`:
 
 | Endpoint `· token` ↓ · token → | `p1` | `p1/s1` | `p1`, solo lectura | `p1/s1`, solo lectura | todos los proyectos |
 |---|---|---|---|---|---|
 | `GET` en `p1/s1` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `GET` en `p1/s2` | ✓ | `out_of_scope` | ✓ | `out_of_scope` | ✓ |
-| `GET {app}/domains` en `p1/s1` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `GET {app}/domains` y `GET {app}/domains/{hostname}/routes` en `p1/s1` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `GET /projects/p1`, `GET /projects/p1/stages` | ✓ | ✓ (sus stages: `[s1]`) | ✓ | ✓ (`[s1]`) | ✓ |
 | `GET` en `p2` | `out_of_scope` | `out_of_scope` | `out_of_scope` | `out_of_scope` | ✓ |
 | Escritura en `p1/s1` (variables, deploy, rollback) | ✓ | ✓ | `read_only_token` | `read_only_token` | `read_only_token` |

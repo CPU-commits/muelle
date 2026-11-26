@@ -52,6 +52,13 @@ No construye imágenes, no publica puertos TCP y no respalda tus bases de datos.
 
 **Dominios.** Si el dominio está en tu Cloudflare, muelle crea el registro `A`/`AAAA` y Caddy valida el certificado por DNS-01. Si no, creas el registro a mano y el certificado sale por HTTP-01.
 
+**Rutas de un dominio.** Un dominio pertenece a una app, pero puede mandar algunas rutas a otra app del mismo stage. Por ejemplo, con `api.tudominio.cl` en la app `backend` y la regla `/webhooks → worker:8080`:
+
+- `/webhooks` y todo lo que está debajo de `/webhooks/` van a `worker:8080`, con la ruta completa;
+- `/webhooksx` y cualquier otra ruta van a `backend`.
+
+Si coinciden varias reglas, gana el prefijo más largo. Las reglas se editan en el panel (Dominios → Rutas) o con `PUT …/domains/{hostname}/routes`. Una app que es destino de una regla no se puede borrar.
+
 **Seguridad.** muelle tiene `docker.sock`, que equivale a ser root en el host, así que:
 - los secretos van cifrados con AES-256-GCM, y la clave maestra vive solo en un secreto de Swarm;
 - las contraseñas van con Argon2id, con bloqueos progresivos y 2FA opcional (o exigido);

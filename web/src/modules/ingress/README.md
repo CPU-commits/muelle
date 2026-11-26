@@ -153,6 +153,8 @@ Encrypt. Lo emite y lo renueva muelle, en segundo plano.
 | `DELETE {app}/domains/{hostname}`     | —                                                                 | `204`                         |
 | `POST {app}/domains/{hostname}/adopt` | — (vacío o `{}`; otra cosa es `400 invalid_json`)                 | `200 dominio`                 |
 | `POST {app}/domains/{hostname}/retry` | — (vacío o `{}`; otra cosa es `400 invalid_json`)                 | `200 dominio`                 |
+| `GET {app}/domains/{hostname}/routes` | —                                                                 | `200 {routes: [regla]}`       |
+| `PUT {app}/domains/{hostname}/routes` | `{routes: [regla]}`: reemplaza todas (`[]` las borra)             | `200 {routes: [regla]}`       |
 
 - **Crear**: el panel normaliza el hostname (minúsculas, sin punto final) y lo valida
   antes. En una app de formulario, `target_service` tiene que ser el slug de la app (en una
@@ -181,6 +183,13 @@ Encrypt. Lo emite y lo renueva muelle, en segundo plano.
   `pending`, `certificate` o `active` verifica el certificado ahora (un `certificate` que
   sigue sin certificado vuelve a `pending` con otros 10 min, y muelle fuerza a Caddy a
   reintentar la emisión); sin zona, la vuelve a buscar. Responde con el estado resultante.
+- **Rutas** (contrato §3.2): cada regla es `{path_prefix, app, target_service, target_port}`,
+  con `app` una app del mismo proyecto y stage. `/x` coincide con `/x` y con `/x/…` (no con
+  `/xy`), gana el prefijo más largo y la ruta llega completa. El panel valida el prefijo con
+  las mismas reglas y mensajes que el servidor (`domain/value-objects/pathPrefix.ts`) y
+  traduce los campos del `422` (`routes[i].path_prefix|target_service|target_port`) a los
+  suyos (`routes[i].prefix|service|port`). Una app que es destino de una regla no se borra
+  (`409 not_empty`).
 
 ## `GET /proxy` → 200 (solo con sesión)
 
