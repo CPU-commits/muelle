@@ -13,9 +13,11 @@ permissions:
 # Las actions van fijadas por SHA de commit, como en release.yml: un tag de release corre
 # estos jobs en la misma corrida que construye y sube las imágenes, con la caché de GHA que
 # cualquier job de la corrida puede escribir. Al subir una versión, el SHA y su comentario.
+# Los runners van fijos en ubuntu-24.04: ubuntu-latest pasó a 26.04, donde Playwright 1.58 no
+# tiene Chromium (pnpm exec playwright install falla) y cortaba los jobs web y e2e-real.
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -49,7 +51,7 @@ jobs:
   # El panel (web/): lo mismo que `pnpm verify` y `pnpm build` en local, y los e2e contra
   # el build con MSW. El build sale como artefacto para el job "panel".
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: web
@@ -100,7 +102,7 @@ jobs:
   # como lo hace el Dockerfile, y los tests de -tags panel contra él.
   panel:
     needs: web
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -129,7 +131,7 @@ jobs:
   # un Swarm. El runner es efímero: acá sí se crea un Swarm de un nodo (el script nunca lo
   # hace).
   e2e-real:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
