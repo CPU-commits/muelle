@@ -62,8 +62,9 @@ func NewReplaceDomainRoutes(d DomainDeps) *ReplaceDomainRoutes { return &Replace
 // a lo guardado (en cualquier orden) no guarda, no manda nada a Caddy y no
 // audita. Si cambió, guarda, manda la configuración a Caddy fuera del lock y
 // audita domain.routes. La fila del dominio no cambia: ni updated_at, ni el
-// estado, ni el DNS, ni los certificados. Devuelve las reglas por
-// path_prefix.
+// estado, ni el DNS, ni los certificados. Una app de destino que se borra
+// entre que se resuelve y se guarda es 422 en routes, no un 500. Devuelve
+// las reglas por path_prefix.
 func (uc *ReplaceDomainRoutes) Execute(ctx context.Context, in dto.ReplaceRoutesInput) (dto.RoutesOutput, error) {
 	app, err := uc.d.app(ctx, in.AppRef)
 	if err != nil {
@@ -88,7 +89,13 @@ func (uc *ReplaceDomainRoutes) Execute(ctx context.Context, in dto.ReplaceRoutes
 		if sameRoutes(cur, rs) {
 			return nil
 		}
-		if err := uc.d.Repo.ReplaceRoutes(dbCtx, dom.ID, rs); err != nil {
+		err = uc.d.Repo.ReplaceRoutes(dbCtx, dom.ID, rs)
+		if errors.Is(err, sharedrepo.ErrNotFound) {
+			// El dominio se leyó con el lock: lo que faltó es una app de
+			// destino, borrada después de resolverla.
+			return validate.Errorf("routes", "una app de destino ya no existe")
+		}
+		if err != nil {
 			return fmt.Errorf("ingress: guardando las reglas de ruta de %s: %w", dom.Hostname, err)
 		}
 		changed = true

@@ -471,6 +471,19 @@ func TestRenderRejectsPlaceholders(t *testing.T) {
 			c.Panel = originPanel(entity.TLSCloudflare)
 			c.Panel.OriginCA.KeyPEM = "{file./etc/shadow}"
 		},
+		// Un prefijo de regla no los trae (entity.ValidatePathPrefix los
+		// rechaza), pero el matcher path de Caddy también los expandiría.
+		"prefijo": func(c *service.ProxyConfig) {
+			c.Routes = threeRoutes()
+			c.Routes[1].Paths = []service.PathRoute{
+				{Prefix: "/connections", Upstream: "aumi_production_extractor_extractor:8080"},
+				{Prefix: "/a{env.X}", Upstream: "aumi_production_extractor_extractor:8080"},
+			}
+		},
+		"prefijo cierre": func(c *service.ProxyConfig) {
+			c.Routes = threeRoutes()
+			c.Routes[2].Paths = []service.PathRoute{{Prefix: "/a}", Upstream: "aumi_production_extractor_extractor:8080"}}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := base

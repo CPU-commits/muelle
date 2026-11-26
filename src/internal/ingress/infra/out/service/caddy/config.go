@@ -200,7 +200,8 @@ type certificateAuthority struct {
 //   - sin políticas no va automation, y sin políticas ni certificados no va
 //     apps.tls.
 //
-// Si el email ACME, el token o un certificado de Origin CA tienen { o },
+// Si el email ACME, el token, un certificado de Origin CA o el prefijo de
+// una regla (que entity.ValidatePathPrefix ya rechaza) tienen { o },
 // devuelve service.ErrPlaceholderInSettings sin armar nada: Caddy los
 // expandiría como placeholders. Se serializa con orden fijo (los golden
 // dependen de eso).
@@ -231,6 +232,9 @@ func Render(cfg service.ProxyConfig) ([]byte, error) {
 	}
 	for _, r := range cfg.Routes {
 		for _, p := range r.Paths {
+			if strings.ContainsAny(p.Prefix, "{}") {
+				return nil, service.ErrPlaceholderInSettings
+			}
 			routes = append(routes, route{
 				Match:    []matcherSet{{Host: []string{r.Hostname}, Path: []string{p.Prefix, p.Prefix + "/*"}}},
 				Handle:   []any{reverseProxy{Handler: "reverse_proxy", Upstreams: []upstream{{Dial: p.Upstream}}}},

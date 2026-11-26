@@ -9,6 +9,7 @@ import (
 
 	"github.com/CPU-commits/muelle/src/internal/ingress/app/dto"
 	"github.com/CPU-commits/muelle/src/internal/ingress/domain/entity"
+	"github.com/CPU-commits/muelle/src/internal/ingress/domain/service"
 	"github.com/CPU-commits/muelle/src/internal/ingress/ingresstest"
 	sharedrepo "github.com/CPU-commits/muelle/src/shared/domain/repository"
 	"github.com/CPU-commits/muelle/src/shared/domain/validate"
@@ -200,6 +201,55 @@ func TestReplaceDomainRoutesValidation(t *testing.T) {
 				t.Fatalf("auditó: %v", got)
 			}
 		})
+	}
+}
+
+// vanishingCatalog es el catálogo de verdad, pero la app slug se borra justo
+// después de leerla, con el ctx de quien la pide (dentro de su
+// transacción): una app de destino que se borra entre que se resuelve y el
+// INSERT de las reglas, sin depender de tiempos.
+type vanishingCatalog struct {
+	service.Catalog
+	f    *ucFixture
+	slug string
+}
+
+func (c vanishingCatalog) App(ctx context.Context, project, stage, app string) (service.App, error) {
+	a, err := c.Catalog.App(ctx, project, stage, app)
+	if err != nil || app != c.slug {
+		return a, err
+	}
+	if _, err := c.f.db.Conn(ctx).ExecContext(ctx, `DELETE FROM apps WHERE id = ?`, a.ID); err != nil {
+		return service.App{}, err
+	}
+	return a, nil
+}
+
+// Una app de destino que se borra entre medio es 422 en routes, no un 500,
+// y no cambia nada: ni las reglas, ni Caddy, ni la auditoría.
+func TestReplaceDomainRoutesTargetAppGone(t *testing.T) {
+	f, dom := newRoutesUCFixture(t)
+	f.replaceRoutes(t, []dto.RouteInput{{PathPrefix: "/connections", App: "infra", TargetService: "extractor", TargetPort: 8080}})
+	before := f.storedRoutes(t, dom.ID)
+	loads, audits := len(f.caddy.Loads()), f.audits(t)
+
+	deps := f.deps
+	deps.Catalog = vanishingCatalog{Catalog: f.deps.Catalog, f: f, slug: "worker"}
+	_, err := NewReplaceDomainRoutes(deps).Execute(context.Background(), dto.ReplaceRoutesInput{DomainRef: apiDomainRef, Routes: []dto.RouteInput{
+		{PathPrefix: "/webhooks", App: "worker", TargetService: "worker", TargetPort: 8080},
+	}})
+	ve, isVE := errors.AsType[*validate.Error](err)
+	if !isVE || ve.Field != "routes" || ve.Message != "una app de destino ya no existe" {
+		t.Fatalf("%v, esperaba routes: una app de destino ya no existe", err)
+	}
+	if got := f.storedRoutes(t, dom.ID); !reflect.DeepEqual(got, before) {
+		t.Fatalf("cambiaron las reglas: %+v", got)
+	}
+	if n := len(f.caddy.Loads()); n != loads {
+		t.Fatalf("mandó la configuración a Caddy")
+	}
+	if got := f.audits(t); !reflect.DeepEqual(got, audits) {
+		t.Fatalf("auditó: %v", got)
 	}
 }
 

@@ -720,6 +720,7 @@ Un dominio puede repartir sus rutas entre apps del mismo stage. Cada regla es `p
   - `no puede tener segmentos . ni ..`;
   - `está repetido` (en la segunda vez que aparece).
 - `app`: `no hay una app "<slug>" en <proyecto>/<stage>`.
+- Si una app de destino se borra mientras se guarda: `routes: una app de destino ya no existe` (no se guarda nada).
 - `target_service` y `target_port`: las mismas reglas que el destino del dominio. En una app de formulario, el servicio es el slug de la app.
 
 - **Auditoría:** `domain.create`, `domain.update`, `domain.delete`, `domain.adopt`, `domain.retry` y `domain.routes` (un `PUT …/routes` que cambió algo), con target `domain:<hostname>` y details `{"app": "<p>/<s>/<a>"}`.

@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/CPU-commits/muelle/src/internal/ingress/domain/entity"
+	sharedrepo "github.com/CPU-commits/muelle/src/shared/domain/repository"
+	sqlitedb "github.com/CPU-commits/muelle/src/shared/infra/out/sqlite"
 )
 
 // Las reglas de ruta de los dominios (tabla domain_routes, migración 0008).
@@ -32,7 +34,9 @@ func (r *Domains) AllRoutes(ctx context.Context) (map[int64][]entity.Route, erro
 
 // ReplaceRoutes borra las reglas del dominio e inserta rs en una sola
 // transacción (la del ctx, si trae una). El DomainID y el ID de cada regla
-// se ignoran: son domainID y los que asigna la base.
+// se ignoran: son domainID y los que asigna la base. Si la app de una regla
+// no existe (se borró entre medio) es repository.ErrNotFound, y no cambia
+// nada.
 func (r *Domains) ReplaceRoutes(ctx context.Context, domainID int64, rs []entity.Route) error {
 	return r.db.InTx(ctx, func(ctx context.Context) error {
 		conn := r.db.Conn(ctx)
@@ -42,6 +46,11 @@ func (r *Domains) ReplaceRoutes(ctx context.Context, domainID int64, rs []entity
 		for _, rt := range rs {
 			if _, err := conn.ExecContext(ctx, `INSERT INTO domain_routes (domain_id, path_prefix, app_id, target_service, target_port)
 				VALUES (?, ?, ?, ?, ?)`, domainID, rt.PathPrefix, rt.AppID, rt.TargetService, rt.TargetPort); err != nil {
+				if sqlitedb.IsForeignKey(err) {
+					// La app de destino (o el dominio, que quien llama lee
+					// con el lock) se borró entre medio.
+					return sharedrepo.ErrNotFound
+				}
 				return err
 			}
 		}

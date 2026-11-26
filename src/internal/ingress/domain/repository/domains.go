@@ -35,5 +35,6 @@ type Domains interface {
 	AllRoutes(ctx context.Context) (map[int64][]entity.Route, error)
 	// ReplaceRoutes reemplaza todas las reglas del dominio por rs (en una
 	// transacción, o en la del ctx). No toca la fila del dominio.
+	// repository.ErrNotFound si una app de destino ya no existe (no guarda nada).
 	ReplaceRoutes(ctx context.Context, domainID int64, rs []entity.Route) error
 }

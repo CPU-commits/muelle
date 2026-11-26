@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,9 +345,30 @@ func TestBuildProxyConfigPathRoutes(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Routes, want) {
 		t.Fatalf("Routes:\n%+v\nesperaba\n%+v", cfg.Routes, want)
 	}
-	// El orden de las reglas que llegan no cambia nada.
-	if got := BuildProxyConfig(testSettings(testToken), "", domains, routes, apps, false, OriginInputs{}); !reflect.DeepEqual(got.Routes, want) {
-		t.Fatalf("otra vez: %+v", got.Routes)
+	// El orden de las reglas que llegan no cambia nada: al revés y en otro
+	// orden, lo mismo.
+	for name, perm := range map[string]func([]entity.Route) []entity.Route{
+		"al revés": func(rs []entity.Route) []entity.Route {
+			out := slices.Clone(rs)
+			slices.Reverse(out)
+			return out
+		},
+		"mezcladas": func(rs []entity.Route) []entity.Route {
+			// 0..6 → 3, 6, 0, 5, 1, 4, 2: ningún elemento queda en su lugar.
+			return []entity.Route{rs[3], rs[6], rs[0], rs[5], rs[1], rs[4], rs[2]}
+		},
+	} {
+		other := map[int64][]entity.Route{}
+		for id, rs := range routes {
+			other[id] = slices.Clone(rs)
+		}
+		other[10] = perm(routes[10])
+		if slices.Equal(other[10], routes[10]) {
+			t.Fatalf("%s: las reglas quedaron en el mismo orden", name)
+		}
+		if got := BuildProxyConfig(testSettings(testToken), "", domains, other, apps, false, OriginInputs{}); !reflect.DeepEqual(got.Routes, want) {
+			t.Fatalf("%s:\n%+v\nesperaba\n%+v", name, got.Routes, want)
+		}
 	}
 	// Regresión: sin reglas, los dominios quedan como antes (Paths nil),
 	// con nil o con un mapa vacío.
@@ -363,5 +385,31 @@ func TestBuildProxyConfigPathRoutes(t *testing.T) {
 	// BuildProxyConfig no reordena el slice de quien llama.
 	if routes[10][0].PathPrefix != "/webhooks" {
 		t.Fatalf("reordenó las reglas de entrada: %+v", routes[10])
+	}
+}
+
+// Un dominio con el hostname del panel no va en Routes, ni con reglas: sus
+// reglas no generan ninguna ruta y la del panel queda igual.
+func TestBuildProxyConfigPathRoutesPanelHostname(t *testing.T) {
+	panel := dom(1, "panel.auditfy.cl", "api", 3000, entity.TLSHTTP, entity.StatusActive)
+	panel.ID = 20
+	api := dom(1, "api.auditfy.cl", "api", 3000, entity.TLSHTTP, entity.StatusActive)
+	api.ID = 21
+	routes := map[int64][]entity.Route{
+		20: {{DomainID: 20, AppID: 2, PathPrefix: "/connections", TargetService: "web", TargetPort: 8080}},
+	}
+	without := BuildProxyConfig(testSettings(""), "", []entity.Domain{api}, nil, testApps, false, OriginInputs{})
+	cfg := BuildProxyConfig(testSettings(""), "", []entity.Domain{panel, api}, routes, testApps, false, OriginInputs{})
+	for _, r := range cfg.Routes {
+		if strings.EqualFold(r.Hostname, "panel.auditfy.cl") {
+			t.Fatalf("una ruta para el hostname del panel: %+v", r)
+		}
+	}
+	want := []Route{{Hostname: "api.auditfy.cl", Upstream: "auditfy_staging_api_api:3000", TLS: entity.TLSHTTP}}
+	if !reflect.DeepEqual(cfg.Routes, want) {
+		t.Fatalf("Routes:\n%+v\nesperaba\n%+v", cfg.Routes, want)
+	}
+	if cfg.Panel == nil || !reflect.DeepEqual(cfg.Panel, without.Panel) {
+		t.Fatalf("Panel:\n%+v\nesperaba\n%+v", cfg.Panel, without.Panel)
 	}
 }

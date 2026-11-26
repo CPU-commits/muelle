@@ -8,6 +8,7 @@ import (
 
 	"github.com/CPU-commits/muelle/src/internal/ingress/domain/entity"
 	"github.com/CPU-commits/muelle/src/internal/ingress/ingresstest"
+	sharedrepo "github.com/CPU-commits/muelle/src/shared/domain/repository"
 	sqlitedb "github.com/CPU-commits/muelle/src/shared/infra/out/sqlite"
 	"github.com/CPU-commits/muelle/src/shared/infra/out/sqlite/sqlitetest"
 )
@@ -192,11 +193,17 @@ func TestDomainRoutesForeignKeys(t *testing.T) {
 	if !sqlitedb.IsForeignKey(err) {
 		t.Fatalf("borrar una app destino de una regla: %v", err)
 	}
-	// Una regla a una app que no existe no entra.
+	// Una regla a una app que no existe (que se borró entre medio) no entra:
+	// es repository.ErrNotFound, y lo que había queda (va en una
+	// transacción).
 	bad := r
 	bad.AppID = 999
-	if err := f.repo.ReplaceRoutes(f.ctx, f.api.ID, []entity.Route{bad}); !sqlitedb.IsForeignKey(err) {
+	bad.PathPrefix = "/webhooks"
+	if err := f.repo.ReplaceRoutes(f.ctx, f.api.ID, []entity.Route{bad}); !errors.Is(err, sharedrepo.ErrNotFound) {
 		t.Fatalf("regla a una app que no existe: %v", err)
+	}
+	if got, err := f.repo.Routes(f.ctx, f.api.ID); err != nil || !reflect.DeepEqual(prefixes(got), []string{"/connections"}) {
+		t.Fatalf("el reemplazo que falló cambió las reglas: %v %v", prefixes(got), err)
 	}
 
 	if err := f.repo.Delete(f.ctx, f.api.ID); err != nil {
