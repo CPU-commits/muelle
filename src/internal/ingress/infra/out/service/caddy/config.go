@@ -85,6 +85,7 @@ type route struct {
 
 type matcherSet struct {
 	Host     []string     `json:"host,omitempty"`
+	Path     []string     `json:"path,omitempty"`
 	Not      []matcherSet `json:"not,omitempty"`
 	ClientIP *ipRanges    `json:"client_ip,omitzero"`
 }
@@ -184,6 +185,10 @@ type certificateAuthority struct {
 //     están en AllowedCIDRs (solo si hay una lista) y el reverse_proxy con
 //     X-Real-IP; después las de los dominios, en el orden de cfg.Routes;
 //     todas terminal;
+//   - por cada dominio, primero una ruta por regla (Paths, en su orden: el
+//     prefijo más largo primero), con match de host y path [prefijo,
+//     prefijo/*] y un reverse_proxy que no toca la ruta; después la del host
+//     (el catch-all). Un dominio sin reglas es solo la del host;
 //   - TLS en hasta dos políticas con subjects ordenados: cloudflare (DNS-01,
 //     solo con token) y http. Con InternalCA, los emisores son la CA interna
 //     de Caddy;
@@ -225,6 +230,13 @@ func Render(cfg service.ProxyConfig) ([]byte, error) {
 		addHost(p.Hostname, p.TLS, p.OriginCA)
 	}
 	for _, r := range cfg.Routes {
+		for _, p := range r.Paths {
+			routes = append(routes, route{
+				Match:    []matcherSet{{Host: []string{r.Hostname}, Path: []string{p.Prefix, p.Prefix + "/*"}}},
+				Handle:   []any{reverseProxy{Handler: "reverse_proxy", Upstreams: []upstream{{Dial: p.Upstream}}}},
+				Terminal: true,
+			})
+		}
 		routes = append(routes, route{
 			Match:    []matcherSet{{Host: []string{r.Hostname}}},
 			Handle:   []any{reverseProxy{Handler: "reverse_proxy", Upstreams: []upstream{{Dial: r.Upstream}}}},

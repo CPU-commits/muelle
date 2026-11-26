@@ -20,6 +20,16 @@ type Route struct {
 	// OriginCA es el certificado de Cloudflare Origin CA con que se sirve el
 	// host (contrato §3.7); nil: el de ACME, según TLS.
 	OriginCA *OriginPEM
+	// Paths son las reglas de ruta del dominio, en el orden en que se
+	// prueban (entity.SortByPrecedence: el prefijo más largo primero); lo que
+	// no coincide con ninguna va a Upstream. nil sin reglas.
+	Paths []PathRoute
+}
+
+// PathRoute es una regla de ruta: lo que pide Prefix, o algo debajo de
+// Prefix/, va a Upstream con la ruta completa.
+type PathRoute struct {
+	Prefix, Upstream string
 }
 
 // PanelRoute es la ruta del panel (contrato §3.4).
@@ -46,21 +56,25 @@ type ProxyConfig struct {
 }
 
 // BuildProxyConfig arma la configuración desde los ajustes, la zona del panel
-// (panel_cf_zone_id, "" si no cae en una zona visible), los dominios, las
-// apps (por id) y lo de Origin CA (los active con su clave, lo observado y
-// la hora). Es pura (contrato §3.4 y §8 del spec), y se llama solo con el
-// proxy habilitado:
+// (panel_cf_zone_id, "" si no cae en una zona visible), los dominios, sus
+// reglas de ruta (por id de dominio; nil sin reglas), las apps (por id) y lo
+// de Origin CA (los active con su clave, lo observado y la hora). Es pura
+// (contrato §3.4 y §8 del spec), y se llama solo con el proxy habilitado:
 //   - el panel va a muelle_muelle:8080, con cloudflare si hay token y zona;
 //   - cada dominio va a <proyecto>_<stage>_<app>_<servicio>:<puerto>, en
 //     cualquier estado (DNS-01 puede emitir igual);
 //   - sin token, todo va por http, aunque el dominio diga cloudflare;
 //   - se saltan el dominio cuyo hostname es el del panel (la ruta del panel
 //     gana) y el que no tiene su app en apps;
+//   - las reglas de ruta de cada dominio van en Paths, ordenadas con
+//     entity.SortByPrecedence, cada una a <proyecto>_<stage>_<app>_<servicio>:<puerto>
+//     de su app; se salta la regla cuya app no está en apps o no es del
+//     proyecto y el stage del dominio (Caddy no comparte red con otro stage);
 //   - con los certificados de Cloudflare en uso (OriginOn), un host que se
 //     sirve con Origin CA (OriginServes, la regla de la API) lleva su
 //     certificado en OriginCA (contrato §3.7).
-func BuildProxyConfig(p shared.ProxySettings, panelZoneID string, domains []entity.Domain, apps map[int64]App, internalCA bool,
-	origin OriginInputs) ProxyConfig {
+func BuildProxyConfig(p shared.ProxySettings, panelZoneID string, domains []entity.Domain, routes map[int64][]entity.Route,
+	apps map[int64]App, internalCA bool, origin OriginInputs) ProxyConfig {
 	cfg := ProxyConfig{
 		Routes:          []Route{},
 		ACMEEmail:       p.ACMEEmail,
@@ -113,10 +127,31 @@ func BuildProxyConfig(p shared.ProxySettings, panelZoneID string, domains []enti
 			Upstream: naming.Upstream(naming.Service(app.Project, app.Stage, app.Slug, d.TargetService), d.TargetPort),
 			TLS:      tls,
 			OriginCA: pemFor(DomainOriginTarget(d)),
+			Paths:    pathRoutes(app, routes[d.ID], apps),
 		})
 	}
 	slices.SortStableFunc(cfg.Routes, func(a, b Route) int { return cmp.Compare(a.Hostname, b.Hostname) })
 	return cfg
+}
+
+// pathRoutes son las reglas rs de un dominio de app, en el orden de
+// entity.SortByPrecedence, sin las de una app que no está en apps o no es
+// del proyecto y el stage de app; nil si no queda ninguna. No reordena rs.
+func pathRoutes(app App, rs []entity.Route, apps map[int64]App) []PathRoute {
+	rs = slices.Clone(rs)
+	entity.SortByPrecedence(rs)
+	var out []PathRoute
+	for _, r := range rs {
+		target, ok := apps[r.AppID]
+		if !ok || target.Project != app.Project || target.Stage != app.Stage {
+			continue
+		}
+		out = append(out, PathRoute{
+			Prefix:   r.PathPrefix,
+			Upstream: naming.Upstream(naming.Service(target.Project, target.Stage, target.Slug, r.TargetService), r.TargetPort),
+		})
+	}
+	return out
 }
 
 // redacted es c con el token como "***" (si hay).

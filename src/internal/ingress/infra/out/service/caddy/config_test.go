@@ -16,6 +16,7 @@ import (
 
 	"github.com/CPU-commits/muelle/src/internal/ingress/domain/entity"
 	"github.com/CPU-commits/muelle/src/internal/ingress/domain/service"
+	shared "github.com/CPU-commits/muelle/src/shared/domain/entity"
 	"github.com/CPU-commits/muelle/src/shared/domain/naming"
 )
 
@@ -108,7 +109,26 @@ func goldenCases() map[string]service.ProxyConfig {
 			Panel:  testPanel(entity.TLSHTTP),
 			Routes: withOrigin(threeRoutes(), "api.auditfy.cl"), ACMEEmail: "ops@auditfy.cl", CloudflareToken: testToken, InternalCA: true,
 		},
+		// Reglas de ruta (contrato §3.2), el caso de Aumi: api.aumi.cl va a
+		// backend:3000, salvo /connections, /api/v1/connections y /webhooks,
+		// que van a extractor:8080. Las reglas, del prefijo más largo al más
+		// corto (como las deja BuildProxyConfig), y el catch-all del host al
+		// final.
+		"path_routes": {Panel: testPanel(entity.TLSCloudflare), Routes: aumiRoutes(), ACMEEmail: "ops@auditfy.cl", CloudflareToken: testToken},
 	}
+}
+
+// aumiRoutes es el caso de Aumi como lo arma BuildProxyConfig.
+func aumiRoutes() []service.Route {
+	const extractor = "aumi_production_extractor_extractor:8080"
+	return []service.Route{{
+		Hostname: "api.aumi.cl", Upstream: "aumi_production_backend_backend:3000", TLS: entity.TLSCloudflare,
+		Paths: []service.PathRoute{
+			{Prefix: "/api/v1/connections", Upstream: extractor},
+			{Prefix: "/connections", Upstream: extractor},
+			{Prefix: "/webhooks", Upstream: extractor},
+		},
+	}}
 }
 
 func render(t *testing.T, cfg service.ProxyConfig) []byte {
@@ -239,8 +259,12 @@ func TestRenderInvariants(t *testing.T) {
 				t.Errorf("client_ip_headers = %v", got)
 			}
 			routes := path(t, srv, "routes").([]any)
-			if len(routes) != 1+len(cfg.Routes) {
-				t.Errorf("%d rutas, esperaba el panel y %d", len(routes), len(cfg.Routes))
+			want := 1 + len(cfg.Routes)
+			for _, r := range cfg.Routes {
+				want += len(r.Paths)
+			}
+			if len(routes) != want {
+				t.Errorf("%d rutas, esperaba el panel y %d", len(routes), want-1)
 			}
 			for i, r := range routes {
 				if path(t, r, "terminal") != true {
@@ -491,5 +515,100 @@ func TestCloudflareRanges(t *testing.T) {
 	}
 	if v4 != 15 || v6 != 7 {
 		t.Errorf("%d IPv4 y %d IPv6, esperaba 15 y 7", v4, v6)
+	}
+}
+
+// dialFor es el upstream al que Caddy mandaría GET host+p con la
+// configuración m: la primera ruta del servidor cuyo match coincide (host
+// exacto; path exacto, o prefijo si termina en *), como el path matcher de
+// Caddy. "" si ninguna coincide. Falla si la ruta trae algo más que un
+// reverse_proxy (un rewrite cambiaría la ruta que llega al upstream).
+func dialFor(t *testing.T, m map[string]any, host, p string) string {
+	t.Helper()
+	for _, r := range path(t, m, "apps", "http", "servers", "muelle", "routes").([]any) {
+		ms := path(t, r, "match", 0).(map[string]any)
+		if hosts, _ := ms["host"].([]any); !slices.Contains(hosts, any(host)) {
+			continue
+		}
+		if paths, ok := ms["path"].([]any); ok && !slices.ContainsFunc(paths, func(pat any) bool {
+			s := pat.(string)
+			if prefix, ok := strings.CutSuffix(s, "*"); ok {
+				return strings.HasPrefix(p, prefix)
+			}
+			return p == s
+		}) {
+			continue
+		}
+		handle := path(t, r, "handle").([]any)
+		if len(handle) != 1 || path(t, handle[0], "handler") != "reverse_proxy" {
+			t.Fatalf("%s%s: la ruta hace algo más que reverse_proxy: %v", host, p, handle)
+		}
+		return path(t, handle[0], "upstreams", 0, "dial").(string)
+	}
+	return ""
+}
+
+// La aceptación del caso de Aumi (contrato §3.2): coincidencia por prefijo de
+// segmento, gana el prefijo más largo, lo demás va al destino del dominio, y
+// la ruta llega completa (sin rewrite ni strip_path_prefix).
+func TestRenderPathRoutes(t *testing.T) {
+	m := decode(t, render(t, goldenCases()["path_routes"]))
+	const extractor, backend = "aumi_production_extractor_extractor:8080", "aumi_production_backend_backend:3000"
+	for _, c := range []struct{ path, dial string }{
+		{"/connections/gmail/callback", extractor},
+		{"/connections", extractor},
+		{"/connections/", extractor},
+		{"/api/v1/connections", extractor},
+		{"/api/v1/connections/x", extractor},
+		{"/webhooks/stripe", extractor},
+		{"/api/v1/auth/me", backend},
+		{"/readyz", backend},
+		{"/", backend},
+		{"/connectionsx", backend},
+		{"/api/v1/connectionsx", backend},
+		{"/webhooksx/a", backend},
+	} {
+		if got := dialFor(t, m, "api.aumi.cl", c.path); got != c.dial {
+			t.Errorf("GET %s: %s, esperaba %s", c.path, got, c.dial)
+		}
+	}
+	routes := path(t, m, "apps", "http", "servers", "muelle", "routes").([]any)
+	if len(routes) != 5 {
+		t.Fatalf("%d rutas, esperaba el panel, tres reglas y el catch-all", len(routes))
+	}
+	for i, want := range [][]any{{"/api/v1/connections", "/api/v1/connections/*"}, {"/connections", "/connections/*"}, {"/webhooks", "/webhooks/*"}} {
+		if got := path(t, routes[1+i], "match", 0, "path"); !reflect.DeepEqual(got, want) {
+			t.Errorf("regla %d: path %v, esperaba %v", i, got, want)
+		}
+	}
+	if ms := path(t, routes[4], "match", 0).(map[string]any); len(ms) != 1 || ms["path"] != nil {
+		t.Errorf("el catch-all no es solo el host: %v", ms)
+	}
+	// El host va una vez en su política, no una vez por regla.
+	policies := path(t, m, "apps", "tls", "automation", "policies").([]any)
+	if len(policies) != 1 || !reflect.DeepEqual(path(t, policies[0], "subjects"), []any{"api.aumi.cl", "panel.auditfy.cl"}) {
+		t.Errorf("políticas: %v", policies)
+	}
+}
+
+// Lo que arma BuildProxyConfig con las reglas en cualquier orden (y una de
+// otro stage, que se salta) se renderiza igual que el golden del caso de Aumi.
+func TestRenderPathRoutesFromBuild(t *testing.T) {
+	p := shared.DefaultProxySettings()
+	p.PanelDomain, p.ACMEEmail, p.CloudflareToken = "panel.auditfy.cl", "ops@auditfy.cl", testToken
+	apps := map[int64]service.App{
+		1: {ID: 1, Project: "aumi", Stage: "production", Slug: "backend", Kind: service.KindService},
+		2: {ID: 2, Project: "aumi", Stage: "production", Slug: "extractor", Kind: service.KindService},
+		3: {ID: 3, Project: "aumi", Stage: "staging", Slug: "extractor", Kind: service.KindService},
+	}
+	d := entity.Domain{ID: 7, AppID: 1, Hostname: "api.aumi.cl", TargetService: "backend", TargetPort: 3000,
+		TLSMode: entity.TLSCloudflare, CFZoneID: "z1", Status: entity.StatusActive}
+	rule := func(app int64, prefix string) entity.Route {
+		return entity.Route{DomainID: 7, AppID: app, PathPrefix: prefix, TargetService: "extractor", TargetPort: 8080}
+	}
+	routes := map[int64][]entity.Route{7: {rule(2, "/webhooks"), rule(3, "/staging"), rule(2, "/connections"), rule(2, "/api/v1/connections")}}
+	cfg := service.BuildProxyConfig(p, "zpanel", []entity.Domain{d}, routes, apps, false, service.OriginInputs{})
+	if got, want := render(t, cfg), render(t, goldenCases()["path_routes"]); !bytes.Equal(got, want) {
+		t.Fatalf("BuildProxyConfig + Render:\n%s\nesperaba\n%s", got, want)
 	}
 }

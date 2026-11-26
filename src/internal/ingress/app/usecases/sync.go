@@ -121,9 +121,9 @@ func (s *Syncer) stamp() time.Time {
 
 // Sync, con el mutex tomado y un plazo de 30 s: lee los ajustes (sin el
 // proxy habilitado devuelve nil sin mandar nada, contrato §3.4), la zona del
-// panel, los dominios, las apps y lo de Origin CA, arma la configuración
-// (BuildProxyConfig) y la manda. force recarga aunque Caddy ya tenga la
-// misma. Si sale bien, LastGoodBuild pasa a ser la hora de antes de leer.
+// panel, los dominios y sus reglas de ruta, las apps y lo de Origin CA,
+// arma la configuración (BuildProxyConfig) y la manda. force recarga aunque
+// Caddy ya tenga la misma. Si sale bien, LastGoodBuild pasa a ser la hora de antes de leer.
 // Un error queda en el estado y en el log (nunca la configuración, el token
 // ni una clave), llama a onFail y se devuelve.
 func (s *Syncer) Sync(ctx context.Context, force bool) error {
@@ -190,6 +190,10 @@ func (s *Syncer) build(ctx context.Context, p shared.ProxySettings) (service.Pro
 	if err != nil {
 		return service.ProxyConfig{}, fmt.Errorf("leyendo los dominios: %w", err)
 	}
+	routes, err := s.domains.AllRoutes(ctx)
+	if err != nil {
+		return service.ProxyConfig{}, fmt.Errorf("leyendo las reglas de ruta: %w", err)
+	}
 	apps, err := s.catalog.Apps(ctx)
 	if err != nil {
 		return service.ProxyConfig{}, fmt.Errorf("leyendo las apps: %w", err)
@@ -203,7 +207,7 @@ func (s *Syncer) build(ctx context.Context, p shared.ProxySettings) (service.Pro
 			return service.ProxyConfig{}, fmt.Errorf("leyendo lo observado en Cloudflare: %w", err)
 		}
 	}
-	return service.BuildProxyConfig(p, dns.ZoneID, domains, apps, s.internalCA, origin), nil
+	return service.BuildProxyConfig(p, dns.ZoneID, domains, routes, apps, s.internalCA, origin), nil
 }
 
 // fail deja el error en el estado y en el log, y llama a onFail.
