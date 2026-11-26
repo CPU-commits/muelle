@@ -27,6 +27,23 @@ export {
 	sortDomains,
 	suggestedTargets,
 } from './entities/appDomain'
+export type {
+	DomainRoute,
+	RouteDraft,
+	RouteField,
+	RouteProblem,
+	RouteProblemKind,
+} from './entities/domainRoute'
+export {
+	draftOf,
+	EMPTY_ROUTE_DRAFT,
+	parseRouteDrafts,
+	parseRouteFieldKey,
+	ROUTE_FIELDS,
+	routeDraftProblems,
+	routeFieldKey,
+	sortRoutes,
+} from './entities/domainRoute'
 export type { OriginCaState } from './entities/originCa'
 export {
 	DomainNotFound,
@@ -60,6 +77,10 @@ export type { AdoptRecord } from './use-cases/adoptRecord'
 export { makeAdoptRecord } from './use-cases/adoptRecord'
 export type { ChangeTarget, ChangeTargetInput } from './use-cases/changeTarget'
 export { makeChangeTarget } from './use-cases/changeTarget'
+export type { ListDomainRoutes } from './use-cases/listDomainRoutes'
+export { makeListDomainRoutes } from './use-cases/listDomainRoutes'
+export type { ReplaceDomainRoutes, ReplaceDomainRoutesInput } from './use-cases/replaceDomainRoutes'
+export { makeReplaceDomainRoutes } from './use-cases/replaceDomainRoutes'
 export type { ListDomains } from './use-cases/listDomains'
 export { makeListDomains } from './use-cases/listDomains'
 export type { DomainRef, RemoveDomain } from './use-cases/removeDomain'
@@ -70,7 +91,15 @@ export type { SetProxied, SetProxiedInput } from './use-cases/setProxied'
 export { makeSetProxied } from './use-cases/setProxied'
 export type { AppRef } from './value-objects/appRef'
 export type { DomainTarget, TargetProblem } from './value-objects/domainTarget'
-export { formatTarget, parseTarget, sameTarget, targetProblem } from './value-objects/domainTarget'
+export {
+	formatTarget,
+	isServiceName,
+	parseTarget,
+	sameTarget,
+	targetProblem,
+} from './value-objects/domainTarget'
+export type { PathPrefixProblem } from './value-objects/pathPrefix'
+export { PATH_PREFIX_TEXT, parsePathPrefix, pathPrefixProblem } from './value-objects/pathPrefix'
 export type {
 	CertSource,
 	DnsRecordType,

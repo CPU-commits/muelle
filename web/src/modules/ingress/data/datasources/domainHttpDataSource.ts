@@ -10,6 +10,7 @@ import {
 	proxyDtoSchema,
 	type UpdateDomainPayload,
 } from '../dtos/domainDto'
+import { type ReplaceRoutesPayload, type RouteListDto, routeListDtoSchema } from '../dtos/routeDto'
 
 function domainsPath(app: AppRef): string {
 	const p = encodeURIComponent(app.project)
@@ -51,6 +52,25 @@ export const domainHttpDataSource = {
 	async retry(app: AppRef, hostname: string): Promise<DomainDto> {
 		const payload = await http.post<unknown>(`${domainPath(app, hostname)}/retry`)
 		return parseOrThrow(domainDtoSchema, payload, 'ingress.retry')
+	},
+
+	/** `GET …/domains/{hostname}/routes`: las reglas de ruta, por prefijo. */
+	async routes(app: AppRef, hostname: string, signal?: AbortSignal): Promise<RouteListDto> {
+		const payload = await http.get<unknown>(
+			`${domainPath(app, hostname)}/routes`,
+			signal ? { signal } : {},
+		)
+		return parseOrThrow(routeListDtoSchema, payload, 'ingress.routes')
+	},
+
+	/** `PUT …/domains/{hostname}/routes`: reemplaza todas; responde las que quedaron. */
+	async replaceRoutes(
+		app: AppRef,
+		hostname: string,
+		body: ReplaceRoutesPayload,
+	): Promise<RouteListDto> {
+		const payload = await http.put<unknown>(`${domainPath(app, hostname)}/routes`, { body })
+		return parseOrThrow(routeListDtoSchema, payload, 'ingress.replaceRoutes')
 	},
 
 	/** `GET /proxy`: el estado de muelle-caddy (solo con sesión). */

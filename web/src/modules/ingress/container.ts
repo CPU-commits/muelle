@@ -5,7 +5,9 @@ import {
 	makeAdoptRecord,
 	makeChangeTarget,
 	makeGetProxyStatus,
+	makeListDomainRoutes,
 	makeListDomains,
+	makeReplaceDomainRoutes,
 	makeRemoveDomain,
 	makeRetryDomain,
 	makeSetProxied,
@@ -23,4 +25,6 @@ export const ingressUseCases = {
 	adoptRecord: makeAdoptRecord(deps),
 	retryDomain: makeRetryDomain(deps),
 	getProxyStatus: makeGetProxyStatus(deps),
+	listDomainRoutes: makeListDomainRoutes(deps),
+	replaceDomainRoutes: makeReplaceDomainRoutes(deps),
 }

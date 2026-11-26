@@ -2,7 +2,14 @@ import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { api, apiError, invalid, noContent } from '../api'
 import { catalogDb } from '../db/catalog'
 import { adminDb } from '../db/admin'
-import { appKey, certFields, ingressDb, type MockDomain, NO_TOKEN_REASON } from '../db/ingress'
+import {
+	appKey,
+	certFields,
+	ingressDb,
+	type MockDomain,
+	type MockRoute,
+	NO_TOKEN_REASON,
+} from '../db/ingress'
 import { requireSession } from '../session'
 
 // Dominios (Fase 3) del backend simulado, con el contrato de
@@ -114,6 +121,92 @@ function checkTarget(
 		}
 	}
 	return null
+}
+
+/**
+ * El prefijo de una regla, con las reglas y los textos del backend
+ * (`entity.ValidatePathPrefix`), en el mismo orden. null si sirve.
+ */
+function pathPrefixProblem(prefix: string): string | null {
+	if (!prefix.startsWith('/')) return 'tiene que empezar con /'
+	if (prefix === '/') return '/ solo no es una regla: es el destino del dominio'
+	if (/[?#*{}\s]/.test(prefix)) return 'no puede tener ?, #, *, {, } ni espacios'
+	if (prefix.includes('//')) return 'no puede tener //'
+	if (prefix.endsWith('/')) return 'no puede terminar con /'
+	const segments = prefix.slice(1).split('/')
+	if (segments.some((segment) => segment === '.' || segment === '..')) {
+		return 'no puede tener segmentos . ni ..'
+	}
+	return null
+}
+
+const ROUTE_KEYS = ['path_prefix', 'app', 'target_service', 'target_port']
+
+function isRoute(value: unknown): value is MockRoute {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+	const route = value as Record<string, unknown>
+	return (
+		Object.keys(route).every((key) => ROUTE_KEYS.includes(key)) &&
+		typeof (route.path_prefix ?? '') === 'string' &&
+		typeof (route.app ?? '') === 'string' &&
+		typeof (route.target_service ?? '') === 'string' &&
+		Number.isInteger(route.target_port ?? 0)
+	)
+}
+
+/**
+ * El cuerpo de `PUT …/routes` validado como el backend: `routes` obligatorio (`[]` borra
+ * todas); por fila, el prefijo, que no se repita, una app del mismo proyecto y stage que
+ * el dominio, el servicio y el puerto, y en una app de formulario, el servicio es su slug.
+ * Devuelve las reglas o la respuesta de error.
+ */
+function parseRoutes(params: Params, body: Record<string, unknown>): MockRoute[] | Response {
+	const unknownKey = Object.keys(body).find((key) => key !== 'routes')
+	if (unknownKey) return apiError(400, 'invalid_json', `campo desconocido "${unknownKey}"`)
+	if (body.routes === undefined || body.routes === null) {
+		return invalid('routes', 'es obligatorio')
+	}
+	if (!Array.isArray(body.routes) || !body.routes.every(isRoute)) {
+		return apiError(400, 'invalid_json', 'el cuerpo no tiene la forma esperada')
+	}
+	const project = param(params, 'p')
+	const stage = param(params, 's')
+	const seen = new Set<string>()
+	const routes: MockRoute[] = []
+	for (const [index, raw] of body.routes.entries()) {
+		const field = (name: string) => `routes[${String(index)}].${name}`
+		const route: MockRoute = {
+			path_prefix: raw.path_prefix ?? '',
+			app: raw.app ?? '',
+			target_service: raw.target_service ?? '',
+			target_port: raw.target_port ?? 0,
+		}
+		const prefixProblem = pathPrefixProblem(route.path_prefix)
+		if (prefixProblem) return invalid(field('path_prefix'), prefixProblem)
+		if (seen.has(route.path_prefix)) return invalid(field('path_prefix'), 'está repetido')
+		seen.add(route.path_prefix)
+		const config = catalogDb.configured(project, stage, route.app)
+		if (!config) {
+			return invalid(field('app'), `no hay una app "${route.app}" en ${project}/${stage}`)
+		}
+		if (!SERVICE.test(route.target_service)) {
+			return invalid(
+				field('target_service'),
+				`"${route.target_service}" no es válido: hasta 16 caracteres, solo a-z, 0-9 y '-', empieza con letra y no termina en '-'`,
+			)
+		}
+		if (route.target_port < 1 || route.target_port > 65535) {
+			return invalid(field('target_port'), 'debe estar entre 1 y 65535')
+		}
+		if (config.kind === 'service' && route.target_service !== route.app) {
+			return invalid(
+				field('target_service'),
+				`en una app de formulario tiene que ser "${route.app}", el nombre de la app`,
+			)
+		}
+		routes.push(route)
+	}
+	return routes
 }
 
 export const ingressHandlers: RequestHandler[] = [
@@ -248,5 +341,32 @@ export const ingressHandlers: RequestHandler[] = [
 		// que se reintenta ahora (`retry_at` en el pasado), y el resultado se ve en un GET.
 		const now = Date.now()
 		return HttpResponse.json(domainDto(ingressDb.retry(domain, now), now))
+	}),
+
+	// Las reglas de ruta de un dominio: `{"routes":[…]}` por prefijo. Con sesión (el backend
+	// también deja leerlas con un token; el panel no usa tokens).
+	http.get(api(`${DOMAINS}/:hostname/routes`), ({ params }) => {
+		const denied = requireSession()
+		if (denied) return denied
+		// Siembra la app, por si se piden antes que la lista.
+		ingressDb.list(param(params, 'p'), param(params, 's'), param(params, 'a'))
+		const hostname = param(params, 'hostname')
+		if (!ingressDb.find(keyOf(params), hostname)) return domainNotFound(hostname)
+		return HttpResponse.json({ routes: ingressDb.routes(hostname) })
+	}),
+
+	// Reemplaza todas (`[]` las borra). El dominio no cambia: ni su estado ni su `updated_at`.
+	http.put(api(`${DOMAINS}/:hostname/routes`), async ({ params, request }) => {
+		const denied = requireSession()
+		if (denied) return denied
+		ingressDb.list(param(params, 'p'), param(params, 's'), param(params, 'a'))
+		const hostname = param(params, 'hostname')
+		if (!ingressDb.find(keyOf(params), hostname)) return domainNotFound(hostname)
+		const body = await readBody(request)
+		if (body instanceof Response) return body
+		const routes = parseRoutes(params, body)
+		if (routes instanceof Response) return routes
+		await latency()
+		return HttpResponse.json({ routes: ingressDb.replaceRoutes(hostname, routes) })
 	}),
 ]

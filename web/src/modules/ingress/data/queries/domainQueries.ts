@@ -6,11 +6,14 @@ import {
 	type AppRef,
 	type ChangeTargetInput,
 	type DomainRef,
+	type DomainRoute,
+	type Hostname,
 	hasProvisioning,
 	hasWaitingDns,
 	panelCertificateIssuing,
 	proxySettling,
 	replaceDomain,
+	type ReplaceDomainRoutesInput,
 	type SetProxiedInput,
 	sortDomains,
 } from '../../domain'
@@ -19,6 +22,14 @@ export const ingressKeys = {
 	all: ['ingress'] as QueryKey,
 	domains: (app: AppRef): QueryKey => ['ingress', app.project, app.stage, app.app, 'domains'],
 	proxy: ['ingress', 'proxy'] as QueryKey,
+	routes: (app: AppRef, hostname: Hostname): QueryKey => [
+		'ingress',
+		app.project,
+		app.stage,
+		app.app,
+		'routes',
+		hostname,
+	],
 }
 
 /** Mientras el proxy se está arreglando solo (desincronizado, recreándose), cada cuánto mirar. */
@@ -184,5 +195,28 @@ export function retryDomainMutation(client: QueryClient) {
 	return {
 		mutationFn: (ref: DomainRef) => ingressUseCases.retryDomain(ref),
 		onSuccess: (domain: AppDomain, ref: DomainRef) => storeDomain(client, ref.app, domain),
+	}
+}
+
+/** Las reglas de ruta de un dominio, por prefijo. */
+export function domainRoutesQuery(app: AppRef, hostname: Hostname) {
+	return queryOptions({
+		queryKey: ingressKeys.routes(app, hostname),
+		queryFn: ({ signal }) => ingressUseCases.listDomainRoutes(app, hostname, signal),
+		staleTime: 10_000,
+	})
+}
+
+/**
+ * Guardar las rutas reemplaza todas: el cache queda con las que devolvió el backend. Cambian
+ * la configuración de Caddy, así que el estado del proxy se pide de nuevo.
+ */
+export function replaceDomainRoutesMutation(client: QueryClient) {
+	return {
+		mutationFn: (input: ReplaceDomainRoutesInput) => ingressUseCases.replaceDomainRoutes(input),
+		onSuccess: (routes: readonly DomainRoute[], input: ReplaceDomainRoutesInput) => {
+			client.setQueryData(ingressKeys.routes(input.app, input.hostname), routes)
+			return client.invalidateQueries({ queryKey: ingressKeys.proxy })
+		},
 	}
 }

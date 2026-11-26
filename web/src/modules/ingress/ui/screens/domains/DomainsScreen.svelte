@@ -16,7 +16,9 @@
 		srOnly,
 		Switch,
 	} from '@/shared/ui'
+	import { formatTarget } from '../../../domain'
 	import { DomainCard } from '../../components/domainCard'
+	import { DomainRoutes } from '../../features/domainRoutes'
 	import { ingressErrorMessage } from '../../components/labels/domainLabels'
 	import { type DomainsProps, DomainsViewModel } from './Domains.viewModel.svelte.ts'
 	import {
@@ -180,7 +182,15 @@
 							onAdopt={() => void vm.adopt(domain)}
 							onRetry={() => void vm.retry(domain)}
 							onRemove={() => vm.askRemove(domain)}
-						/>
+						>
+							{#snippet routes()}
+								<DomainRoutes
+									{...vm.ref}
+									hostname={domain.hostname}
+									target={formatTarget(domain.target)}
+								/>
+							{/snippet}
+						</DomainCard>
 					</li>
 				{/each}
 			</ul>

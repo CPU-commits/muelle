@@ -594,7 +594,11 @@ export const catalogHandlers: RequestHandler[] = [
 		if (!catalogDb.findApp(params.p, params.s, params.a)) return notFound()
 		// `domains.app_id` es RESTRICT: primero se borran sus dominios. `list` siembra los del
 		// diseño si nadie los pidió todavía: si no, borrar dependería de haber abierto Dominios.
-		if (ingressDb.list(params.p, params.s, params.a).length > 0) {
+		// Tampoco una app que es el destino de una regla de ruta (`domain_routes.app_id`).
+		if (
+			ingressDb.list(params.p, params.s, params.a).length > 0 ||
+			ingressDb.isRouteTarget(params.p, params.s, params.a)
+		) {
 			return apiError(409, 'not_empty', 'primero hay que borrar lo que contiene')
 		}
 		catalogDb.removeApp(params.p, params.s, params.a)

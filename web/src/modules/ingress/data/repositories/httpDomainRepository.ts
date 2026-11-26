@@ -1,4 +1,5 @@
 import type { ApiError } from '@/shared/data/http/errors'
+import { ValidationError } from '@/shared/domain'
 import { type DomainErrorMap, withDomainErrors } from '@/shared/data/http/domainErrors'
 import {
 	CloudflareUnavailable,
@@ -10,6 +11,7 @@ import {
 } from '../../domain'
 import { domainHttpDataSource } from '../datasources/domainHttpDataSource'
 import { domainFromDto, createDomainPayload, updateDomainPayload } from '../mappers/domainMapper'
+import { replaceRoutesPayload, routeErrorField, routesFromDto } from '../mappers/routeMapper'
 
 const cause = (error: ApiError) => ({ cause: error })
 
@@ -43,6 +45,25 @@ const ONE_DOMAIN_ERRORS: DomainErrorMap = {
 		not_found: (error) => new DomainNotFound(cause(error)),
 		nothing_to_adopt: (error) => new NothingToAdopt(cause(error)),
 	},
+}
+
+// Las reglas de ruta: `not_found` es el dominio, y el 422 nombra el campo de una fila
+// (`routes[1].target_service`), que el mapper pasa al nombre del panel (`routes[1].service`).
+const ROUTES_ERRORS: DomainErrorMap = {
+	codes: { ...UPSTREAM, not_found: (error) => new DomainNotFound(cause(error)) },
+}
+
+async function withRouteErrors<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await withDomainErrors(run, ROUTES_ERRORS)
+	} catch (error) {
+		if (error instanceof ValidationError && error.field !== undefined) {
+			throw new ValidationError(error.message, routeErrorField(error.field), {
+				cause: error.cause,
+			})
+		}
+		throw error
+	}
 }
 
 export const httpDomainRepository: DomainRepository = {
@@ -81,5 +102,21 @@ export const httpDomainRepository: DomainRepository = {
 		withDomainErrors(
 			async () => domainFromDto(await domainHttpDataSource.retry(app, hostname)),
 			ONE_DOMAIN_ERRORS,
+		),
+
+	routes: (app, hostname, signal) =>
+		withRouteErrors(async () =>
+			routesFromDto(await domainHttpDataSource.routes(app, hostname, signal)),
+		),
+
+	replaceRoutes: (app, hostname, routes) =>
+		withRouteErrors(async () =>
+			routesFromDto(
+				await domainHttpDataSource.replaceRoutes(
+					app,
+					hostname,
+					replaceRoutesPayload(routes),
+				),
+			),
 		),
 }

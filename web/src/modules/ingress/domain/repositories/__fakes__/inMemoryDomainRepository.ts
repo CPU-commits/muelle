@@ -1,5 +1,6 @@
 import type { AppDomain, DomainChanges, NewDomain } from '../../entities/appDomain'
 import { domainState } from '../../entities/appDomain'
+import type { DomainRoute } from '../../entities/domainRoute'
 import { DomainNotFound, HostnameTaken, NothingToAdopt } from '../../errors/ingressErrors'
 import type { AppRef } from '../../value-objects/appRef'
 import type { Hostname } from '../../value-objects/hostname'
@@ -9,6 +10,8 @@ import { makeDomain } from './domainFixtures'
 // El fake del puerto para los tests de dominio: una lista en memoria, sin red.
 export class InMemoryDomainRepository implements DomainRepository {
 	domains: AppDomain[] = []
+	/** Las reglas de ruta de cada dominio, por hostname. */
+	readonly storedRoutes = new Map<string, readonly DomainRoute[]>()
 	readonly calls: string[] = []
 
 	async list(): Promise<readonly AppDomain[]> {
@@ -70,6 +73,23 @@ export class InMemoryDomainRepository implements DomainRepository {
 		}
 		this.#replace(retried)
 		return retried
+	}
+
+	async routes(_app: AppRef, hostname: Hostname): Promise<readonly DomainRoute[]> {
+		this.calls.push(`routes ${hostname}`)
+		this.#find(hostname)
+		return this.storedRoutes.get(hostname) ?? []
+	}
+
+	async replaceRoutes(
+		_app: AppRef,
+		hostname: Hostname,
+		routes: readonly DomainRoute[],
+	): Promise<readonly DomainRoute[]> {
+		this.calls.push(`replaceRoutes ${hostname}`)
+		this.#find(hostname)
+		this.storedRoutes.set(hostname, routes)
+		return routes
 	}
 
 	#find(hostname: Hostname): AppDomain {

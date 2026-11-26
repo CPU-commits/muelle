@@ -12,6 +12,11 @@ export interface DomainTarget {
 const SERVICE = /^[a-z]([a-z0-9-]{0,14}[a-z0-9])?$/
 const TARGET = /^\s*([^:\s]+)\s*:\s*(\d{1,5})\s*$/
 
+/** Un nombre de servicio válido (la regla de los slugs, hasta 16). */
+export function isServiceName(raw: string): boolean {
+	return SERVICE.test(raw)
+}
+
 export function formatTarget(target: DomainTarget): string {
 	return `${target.service}:${target.port}`
 }

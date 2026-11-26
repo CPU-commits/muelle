@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte'
 	import { m } from '@/shared/ui/i18n/paraglide/messages'
 	import {
 		Button,
@@ -65,9 +66,12 @@
 		onAdopt: () => void
 		onRetry: () => void
 		onRemove: () => void
+		/** La subsección "Rutas" del dominio, debajo de sus datos. */
+		routes?: Snippet
 	}
 
-	let { domain, busy, onToggleProxied, onEdit, onAdopt, onRetry, onRemove }: Props = $props()
+	let { domain, busy, onToggleProxied, onEdit, onAdopt, onRetry, onRemove, routes }: Props =
+		$props()
 
 	const titleId = $props.id()
 	const current = $derived(domainState(domain))
@@ -198,6 +202,8 @@
 			<Menu label={m.ingress_options({ hostname: domain.hostname })} items={menuItems} />
 		</div>
 	</div>
+
+	{@render routes?.()}
 
 	{#if current === 'record_exists'}
 		<div class={footer}>

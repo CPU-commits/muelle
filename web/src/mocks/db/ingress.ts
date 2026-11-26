@@ -40,6 +40,8 @@ import { loadPersisted, savePersisted } from './persist'
 //   (`failed`, se reintenta en 6 h o con Reintentar); con `renueva-`, falló la renovación y
 //   el actual todavía sirve (`active` con el aviso). El panel sigue las mismas reglas con su
 //   dominio (`panel_certificate` de `GET /proxy`), con su mensaje sin Reintentar.
+// - las reglas de ruta de un dominio (`GET|PUT …/domains/{hostname}/routes`) se guardan por
+//   hostname, sin siembra; borrar el dominio las borra.
 // Como los deploys, un `pending` con `activeAt` se resuelve solo con la hora.
 
 export const MOCK_ZONE = 'tudominio.cl'
@@ -82,8 +84,21 @@ export interface MockDomain {
 	updatedAt?: number
 }
 
+/** Una regla de ruta de un dominio, como la devuelve la API. */
+export interface MockRoute {
+	path_prefix: string
+	app: string
+	target_service: string
+	target_port: number
+}
+
 interface IngressState {
 	domains: MockDomain[]
+	/**
+	 * Las reglas de ruta de cada dominio, por hostname (único en todo muelle). Sin la clave
+	 * (un estado guardado de antes), ninguna.
+	 */
+	routes?: Record<string, MockRoute[]>
 	/** Apps ya sembradas (`proyecto/stage/app`). */
 	seeded: string[]
 	provisionMs: number
@@ -116,6 +131,7 @@ export interface MockPortsRollback {
 function seed(overrides: Partial<IngressState> = {}): IngressState {
 	return {
 		domains: [],
+		routes: {},
 		seeded: [],
 		provisionMs: PROVISION_MS,
 		recreateMs: RECREATE_MS,
@@ -518,7 +534,41 @@ export const ingressDb = {
 		state.domains = state.domains.filter(
 			(domain) => !(domain.app === key && domain.hostname === hostname),
 		)
+		// Las reglas se borran con el dominio (la FK en cascada del backend).
+		state.routes = Object.fromEntries(
+			Object.entries(state.routes ?? {}).filter(([owner]) => owner !== hostname),
+		)
 		commit()
+	},
+
+	/**
+	 * Si la app es el destino de alguna regla de un dominio de su stage (`domain_routes.app_id`
+	 * es RESTRICT en el backend: no se puede borrar).
+	 */
+	isRouteTarget(project: string, stage: string, app: string): boolean {
+		const prefix = `${project}/${stage}/`
+		return state.domains.some(
+			(domain) =>
+				domain.app.startsWith(prefix) &&
+				(state.routes?.[domain.hostname] ?? []).some((route) => route.app === app),
+		)
+	},
+
+	/** Las reglas de ruta del dominio, por prefijo (`[]` sin reglas). */
+	routes(hostname: string): MockRoute[] {
+		return [...(state.routes?.[hostname] ?? [])].sort((a, b) =>
+			a.path_prefix < b.path_prefix ? -1 : a.path_prefix > b.path_prefix ? 1 : 0,
+		)
+	},
+
+	/** Reemplaza todas las reglas del dominio (`[]` las borra) y devuelve las que quedaron. */
+	replaceRoutes(hostname: string, routes: MockRoute[]): MockRoute[] {
+		state.routes = {
+			...(state.routes ?? {}),
+			[hostname]: routes.map((route) => ({ ...route })),
+		}
+		commit()
+		return this.routes(hostname)
 	},
 
 	/**

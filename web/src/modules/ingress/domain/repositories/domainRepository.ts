@@ -1,4 +1,5 @@
 import type { AppDomain, DomainChanges, NewDomain } from '../entities/appDomain'
+import type { DomainRoute } from '../entities/domainRoute'
 import type { AppRef } from '../value-objects/appRef'
 import type { Hostname } from '../value-objects/hostname'
 
@@ -13,6 +14,14 @@ export interface DomainRepository {
 	adopt(app: AppRef, hostname: Hostname): Promise<AppDomain>
 	/** Reintenta el DNS y la verificación del certificado. */
 	retry(app: AppRef, hostname: Hostname): Promise<AppDomain>
+	/** Las reglas de ruta del dominio (`[]` sin reglas). `DomainNotFound` si no es de la app. */
+	routes(app: AppRef, hostname: Hostname, signal?: AbortSignal): Promise<readonly DomainRoute[]>
+	/** Reemplaza todas las reglas (`[]` las borra) y devuelve las que quedaron. */
+	replaceRoutes(
+		app: AppRef,
+		hostname: Hostname,
+		routes: readonly DomainRoute[],
+	): Promise<readonly DomainRoute[]>
 }
 
 export interface IngressDeps {
