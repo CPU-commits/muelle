@@ -93,3 +93,30 @@ func (h *handler) retryDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	utils.WriteJSON(w, http.StatusOK, out)
 }
+
+// listDomainRoutes es GET {app}/domains/{hostname}/routes: 200 con las
+// reglas de ruta del dominio.
+func (h *handler) listDomainRoutes(w http.ResponseWriter, r *http.Request) {
+	out, err := h.uc.ListDomainRoutes.Execute(r.Context(), domainRef(r))
+	if err != nil {
+		h.k.Fail(w, r, err)
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, out)
+}
+
+// replaceDomainRoutes es PUT {app}/domains/{hostname}/routes: reemplaza
+// todas las reglas de ruta del dominio y responde 200 con las nuevas.
+func (h *handler) replaceDomainRoutes(w http.ResponseWriter, r *http.Request) {
+	var in dto.ReplaceRoutesInput
+	if !utils.DecodeJSON(w, r, &in) {
+		return
+	}
+	in.DomainRef = domainRef(r)
+	out, err := h.uc.ReplaceDomainRoutes.Execute(r.Context(), in)
+	if err != nil {
+		h.k.Fail(w, r, err)
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, out)
+}

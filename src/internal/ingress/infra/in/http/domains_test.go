@@ -92,6 +92,7 @@ func newDomainsFixture(t *testing.T) *domainsFixture {
 	uc := UseCases{
 		ListDomains: usecases.NewListDomains(d), CreateDomain: usecases.NewCreateDomain(d), UpdateDomain: usecases.NewUpdateDomain(d),
 		DeleteDomain: usecases.NewDeleteDomain(d), AdoptDomain: usecases.NewAdoptDomain(d), RetryDomain: usecases.NewRetryDomain(d),
+		ListDomainRoutes: usecases.NewListDomainRoutes(d), ReplaceDomainRoutes: usecases.NewReplaceDomainRoutes(d),
 	}
 	f.client = httptestutil.New(t, httptestutil.FakeAuth{
 		Sessions: map[string]entity.Principal{"s": {UserID: 1, Username: "felipe"}},

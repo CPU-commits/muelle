@@ -485,3 +485,19 @@ func TestModuleDomainsFlow(t *testing.T) {
 		t.Fatalf("auditoría: %d %v", n, err)
 	}
 }
+
+// El módulo arma GET y PUT …/domains/{hostname}/routes con sus casos de uso:
+// un dominio que no existe es 404 not_found (no la ruta que no existe).
+func TestModuleDomainRoutesWired(t *testing.T) {
+	tm := newTestModule(t)
+	c := httptestutil.New(t, httptestutil.FakeAuth{Sessions: map[string]entity.Principal{"s": {UserID: 1, Username: "felipe"}}},
+		tm.RegisterRoutes)
+	path := "/api/v1/projects/auditfy/stages/staging/apps/api/domains/api.auditfy.cl/routes"
+	for _, method := range []string{"GET", "PUT"} {
+		w := c.Do(method, path, map[string]any{"routes": []any{}}, httptestutil.WithSession("s"))
+		httptestutil.Expect(t, w, http.StatusNotFound)
+		if code := httptestutil.ErrorCode(t, w); code != "not_found" {
+			t.Fatalf("%s: %s", method, code)
+		}
+	}
+}

@@ -354,7 +354,8 @@ func TestReadOnlyTokenScopes(t *testing.T) {
 		{"GET", "/apps/a/env", nil, 200, ""},
 		{"GET", "/apps/a/deploys", nil, 200, ""},
 		{"GET", "/apps/a/status", nil, 200, ""},
-		{"GET", "/apps/a/domains", nil, 200, ""}, // D12: un token lee los dominios de sus apps
+		{"GET", "/apps/a/domains", nil, 200, ""},                         // D12: un token lee los dominios de sus apps
+		{"GET", "/apps/a/domains/a.p1.cl/routes", nil, 404, "not_found"}, // y sus reglas de ruta (sin el dominio: 404, no 403)
 		{"PUT", "/env", put, 204, ""},
 		{"PATCH", "/env", patch, 204, ""},
 		{"PUT", "/apps/a/env", put, 204, ""},
@@ -450,6 +451,7 @@ func TestReadOnlyTokenScopes(t *testing.T) {
 			{"DELETE", "/api/v1/projects/p1/stages/s1/apps/a/domains/a.p1.cl", nil},
 			{"POST", "/api/v1/projects/p1/stages/s1/apps/a/domains/a.p1.cl/adopt", nil},
 			{"POST", "/api/v1/projects/p1/stages/s1/apps/a/domains/a.p1.cl/retry", nil},
+			{"PUT", "/api/v1/projects/p1/stages/s1/apps/a/domains/a.p1.cl/routes", map[string]any{"routes": []any{}}},
 		} {
 			expect(t, fmt.Sprintf("%s: %s %s", k.name, c.method, c.path), e.bearer(k.token, c.method, c.path, c.body), 403, "token_not_allowed")
 		}
