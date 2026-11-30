@@ -8,6 +8,7 @@ import {
 	routeDraftProblems,
 	routeFieldKey,
 	type RouteDraft,
+	routesByApp,
 	sortRoutes,
 } from '../domainRoute'
 
@@ -117,5 +118,23 @@ describe('reglas de ruta de un dominio', () => {
 			}),
 		).toEqual(draft())
 		expect(EMPTY_ROUTE_DRAFT).toEqual({ pathPrefix: '', app: '', service: '', port: '' })
+	})
+
+	it('separa las reglas que van a otras apps de las que van a la misma, en su orden', () => {
+		const metrics = { pathPrefix: '/metrics', app: 'api', service: 'api', port: 9100 }
+		const connections = {
+			pathPrefix: '/connections',
+			app: 'extractor',
+			service: 'extractor',
+			port: 8080,
+		}
+		const webhooks = { ...connections, pathPrefix: '/webhooks', app: 'hooks' }
+
+		expect(routesByApp([connections, metrics, webhooks], 'api')).toEqual({
+			otherApps: [connections, webhooks],
+			sameApp: [metrics],
+		})
+		expect(routesByApp([metrics], 'api')).toEqual({ otherApps: [], sameApp: [metrics] })
+		expect(routesByApp([], 'api')).toEqual({ otherApps: [], sameApp: [] })
 	})
 })

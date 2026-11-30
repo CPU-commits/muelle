@@ -4,6 +4,7 @@ import {
 	type CreateQueryResult,
 	useQueryClient,
 } from '@tanstack/svelte-query'
+import { resolve } from '$app/paths'
 import { m } from '@/shared/ui/i18n/paraglide/messages'
 import { toast } from '@/shared/ui/stores'
 import { ValidationError } from '@/shared/domain'
@@ -20,6 +21,8 @@ import {
 	type RouteField,
 	routeDraftProblems,
 	routeFieldKey,
+	type RoutesByApp,
+	routesByApp,
 } from '../../../domain'
 import { ingressErrorMessage, sentence } from '../../components/labels/domainLabels'
 import { routeProblemMessage } from '../../components/labels/routeLabels'
@@ -41,9 +44,10 @@ const DRAFT_KEY: Record<RouteField, keyof RouteDraft> = {
 	port: 'port',
 }
 
-// "Rutas" de un dominio: la lista de reglas `prefijo → app / servicio:puerto` y su editor.
-// Guardar reemplaza todas (un solo PUT); el prefijo se valida antes con las reglas del
-// backend, y el 422 de muelle se muestra en el campo de su fila.
+// "Rutas" de un dominio: el destino por defecto y las reglas `prefijo → app servicio:puerto`
+// (las que derivan a otras apps, con un link a cada una, aparte de las que van a esta), y su
+// editor. Guardar reemplaza todas (un solo PUT); el prefijo se valida antes con las reglas
+// del backend, y el 422 de muelle se muestra en el campo de su fila.
 export class DomainRoutesViewModel {
 	editing = $state(false)
 	drafts = $state.raw<readonly RouteDraft[]>([])
@@ -92,6 +96,21 @@ export class DomainRoutesViewModel {
 
 	get list(): readonly DomainRoute[] {
 		return this.routes.data ?? []
+	}
+
+	/** Las reglas que derivan a otras apps, aparte de las que van a esta. */
+	get groups(): RoutesByApp {
+		return routesByApp(this.list, this.#props().app)
+	}
+
+	/** Dominios de otra app del mismo proyecto y stage (donde se ven sus rutas entrantes). */
+	appDomainsHref = (app: string): string => {
+		const { project, stage } = this.#props()
+		return resolve('/(app)/projects/[p]/stages/[s]/apps/[a]/domains', {
+			p: project,
+			s: stage,
+			a: app,
+		})
 	}
 
 	get isSaving(): boolean {

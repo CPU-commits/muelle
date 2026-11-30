@@ -11,7 +11,12 @@ import {
 } from '../../domain'
 import { domainHttpDataSource } from '../datasources/domainHttpDataSource'
 import { domainFromDto, createDomainPayload, updateDomainPayload } from '../mappers/domainMapper'
-import { replaceRoutesPayload, routeErrorField, routesFromDto } from '../mappers/routeMapper'
+import {
+	incomingRoutesFromDto,
+	replaceRoutesPayload,
+	routeErrorField,
+	routesFromDto,
+} from '../mappers/routeMapper'
 
 const cause = (error: ApiError) => ({ cause: error })
 
@@ -118,5 +123,12 @@ export const httpDomainRepository: DomainRepository = {
 					replaceRoutesPayload(routes),
 				),
 			),
+		),
+
+	incomingRoutes: (app, signal) =>
+		withDomainErrors(
+			async () =>
+				incomingRoutesFromDto(await domainHttpDataSource.incomingRoutes(app, signal)),
+			LIST_ERRORS,
 		),
 }

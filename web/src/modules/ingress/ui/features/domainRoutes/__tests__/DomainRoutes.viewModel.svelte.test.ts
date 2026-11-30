@@ -79,6 +79,23 @@ describe('DomainRoutesViewModel', () => {
 		expect(vm.editing).toBe(false)
 	})
 
+	it('separa las reglas que van a otras apps de las que van a la misma, con el link a cada app', async () => {
+		const metrics: DomainRoute = {
+			pathPrefix: '/metrics',
+			app: 'api',
+			service: 'api',
+			port: 9100,
+		}
+		mocks.listDomainRoutes.mockResolvedValue([CONNECTIONS, metrics, WEBHOOKS])
+		const vm = await mounted()
+
+		expect(vm.groups).toEqual({ otherApps: [CONNECTIONS, WEBHOOKS], sameApp: [metrics] })
+		// Los Dominios de la app destino, en el mismo proyecto y stage.
+		expect(vm.appDomainsHref('extractor')).toBe(
+			'/projects/auditfy/stages/staging/apps/extractor/domains',
+		)
+	})
+
 	it('editar: las filas son las reglas; agregar, cambiar y quitar filas; cancelar no guarda', async () => {
 		const vm = await mounted()
 

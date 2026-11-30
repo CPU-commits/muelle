@@ -132,3 +132,19 @@ export function sortRoutes(routes: readonly DomainRoute[]): DomainRoute[] {
 		a.pathPrefix < b.pathPrefix ? -1 : a.pathPrefix > b.pathPrefix ? 1 : 0,
 	)
 }
+
+/** Las reglas de un dominio de `app`, separadas por destino. */
+export interface RoutesByApp {
+	/** Las que derivan a otra app del stage. */
+	readonly otherApps: readonly DomainRoute[]
+	/** Las que van a otro servicio (o puerto) de la misma app. */
+	readonly sameApp: readonly DomainRoute[]
+}
+
+/** Separa las reglas de un dominio de `app` según su app destino, sin cambiar el orden. */
+export function routesByApp(routes: readonly DomainRoute[], app: string): RoutesByApp {
+	return {
+		otherApps: routes.filter((route) => route.app !== app),
+		sameApp: routes.filter((route) => route.app === app),
+	}
+}
