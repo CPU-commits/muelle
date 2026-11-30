@@ -66,7 +66,7 @@ type UpdateAppInput struct {
 	Spec           jsontext.Value `json:"spec"`
 	ComposeYAML    *string        `json:"compose_yaml"`
 	DeployTimeoutS *int           `json:"deploy_timeout_s"`
-	// La retención de logs (contrato §2.9); 0 es "sin límite".
+	// La retención de logs (contrato §2.13); 0 es "sin límite".
 	LogRetentionDeploys *int `json:"log_retention_deploys"`
 	LogRetentionDays    *int `json:"log_retention_days"`
 }
@@ -84,7 +84,7 @@ type AppOutput struct {
 	PendingChanges  bool           `json:"pending_changes"`
 	CreatedAt       time.Time      `json:"created_at"`
 	// LogRetentionDeploys y LogRetentionDays son la retención de logs
-	// (contrato §2.9): 0 es "sin límite" en esa regla.
+	// (contrato §2.13): 0 es "sin límite" en esa regla.
 	LogRetentionDeploys int `json:"log_retention_deploys"`
 	LogRetentionDays    int `json:"log_retention_days"`
 	// Services son los servicios de la app (contrato §2.12), ordenados por

@@ -42,9 +42,14 @@ func (f *purgeFixture) policy(t *testing.T, app string, deploys, days int) {
 // muelle.deploy; stopped es hace cuánto cambió de estado (UpdatedAt).
 type ptask struct {
 	id, desired, node string
-	deploy            int64
-	stopped           time.Duration
-	noContainer       bool // la tarea dice tener contenedor, pero ya no está
+	// state es el estado de la tarea; si falta, running con desired running
+	// y shutdown con cualquier otro.
+	state       string
+	deploy      int64
+	stopped     time.Duration
+	noContainer bool // la tarea dice tener contenedor, pero ya no está
+	// running deja el contenedor corriendo aunque la tarea diga que terminó.
+	running bool
 }
 
 // putService deja el servicio svc de la app con esas tareas y sus
@@ -56,10 +61,14 @@ func (f *purgeFixture) putService(app, svc string, tasks ...ptask) {
 		if node == "" {
 			node = "node-1"
 		}
-		state := "shutdown"
-		if p.desired == "running" {
-			state = "running"
+		state := p.state
+		if state == "" {
+			state = "shutdown"
+			if p.desired == "running" {
+				state = "running"
+			}
 		}
+		running := state == "running" || p.running
 		var labels map[string]string
 		if p.deploy > 0 {
 			labels = map[string]string{naming.LabelDeploy: strconv.FormatInt(p.deploy, 10)}
@@ -71,7 +80,7 @@ func (f *purgeFixture) putService(app, svc string, tasks ...ptask) {
 		})
 		if !p.noContainer {
 			f.docker.PutContainer(docker.Container{ID: ctr, Name: naming.Service("auditfy", "staging", app, svc) + ".1." + p.id,
-				Running: state == "running", Status: map[bool]string{true: "running", false: "exited"}[state == "running"]})
+				Running: running, Status: map[bool]string{true: "running", false: "exited"}[running]})
 		}
 	}
 	f.docker.PutStackService(naming.Stack("auditfy", "staging", app), docker.Service{
@@ -303,5 +312,139 @@ func TestPurgeAppLogsDockerDown(t *testing.T) {
 	}
 	if calls := f.docker.Calls(); len(calls) != 1 {
 		t.Fatalf("debió parar en la primera llamada: %v", calls)
+	}
+}
+
+// Una tarea que Swarm todavía está deteniendo (desired shutdown, pero su
+// estado aún no es terminal) no se toca: su contenedor sigue corriendo. Solo
+// el de la tarea que ya terminó se borra, sin error.
+func TestPurgeAppLogsSkipsStoppingTask(t *testing.T) {
+	f := newPurgeFixture(t)
+	f.policy(t, "api", 1, 0)
+	f.putService("api", "api",
+		ptask{id: "a6", desired: "running", deploy: 6},
+		ptask{id: "a5", desired: "shutdown", state: "running", deploy: 5},
+		ptask{id: "a4", desired: "shutdown", deploy: 4, stopped: time.Hour})
+
+	n, err := f.u.Execute(context.Background())
+	if err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if got := f.removed(); !slices.Equal(got, []string{"a4"}) {
+		t.Fatalf("intentó %v", got)
+	}
+	if got := f.gone("a6", "a5", "a4"); !slices.Equal(got, []string{"a4"}) {
+		t.Fatalf("sin contenedor: %v", got)
+	}
+}
+
+// Solo los estados terminales: una tarea dada de baja que está aceptada,
+// preparándose, arrancando o corriendo no se toca; una completa, fallida,
+// detenida, rechazada, huérfana o en remove, sí.
+func TestPurgeAppLogsOnlyTerminalStates(t *testing.T) {
+	f := newPurgeFixture(t)
+	f.policy(t, "api", 0, 1)
+	var tasks []ptask
+	for _, st := range []string{"new", "pending", "assigned", "accepted", "preparing", "ready", "starting", "running"} {
+		tasks = append(tasks, ptask{id: "live-" + st, desired: "shutdown", state: st, deploy: 3, stopped: 10 * day})
+	}
+	for _, st := range []string{"complete", "failed", "shutdown", "rejected", "orphaned", "remove"} {
+		tasks = append(tasks, ptask{id: "dead-" + st, desired: "shutdown", state: st, deploy: 3, stopped: 10 * day})
+	}
+	f.putService("api", "api", tasks...)
+
+	n, err := f.u.Execute(context.Background())
+	if err != nil || n != 6 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	want := []string{"dead-complete", "dead-failed", "dead-shutdown", "dead-rejected", "dead-orphaned", "dead-remove"}
+	if got := f.removed(); !slices.Equal(got, want) {
+		t.Fatalf("intentó %v", got)
+	}
+}
+
+// Respaldo: si el contenedor de una tarea terminada sigue corriendo (Docker
+// no lo borra sin force), esa tarea se salta y las demás de la app siguen; el
+// error se devuelve al final, con el nombre de la app.
+func TestPurgeAppLogsRemoveErrorSkipsTask(t *testing.T) {
+	f := newPurgeFixture(t)
+	f.policy(t, "api", 1, 0)
+	f.putService("api", "api",
+		ptask{id: "a6", desired: "running", deploy: 6},
+		ptask{id: "a5", desired: "shutdown", deploy: 5, stopped: time.Hour, running: true},
+		ptask{id: "a4", desired: "shutdown", deploy: 4, stopped: 2 * time.Hour})
+
+	n, err := f.u.Execute(context.Background())
+	if n != 1 || !errors.Is(err, docker.ErrConflict) || !strings.Contains(err.Error(), "auditfy/staging/api") {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if got := f.removed(); !slices.Equal(got, []string{"a5", "a4"}) {
+		t.Fatalf("intentó %v", got)
+	}
+	if got := f.gone("a6", "a5", "a4"); !slices.Equal(got, []string{"a4"}) {
+		t.Fatalf("sin contenedor: %v", got)
+	}
+}
+
+// Después de un deploy que falló y volvió atrás, el deploy que Swarm quiere
+// corriendo (el 5) se conserva entero aunque haya uno más nuevo (el 6): no
+// cuenta entre los N. Los contenedores del 6 siguen las reglas de siempre.
+func TestPurgeAppLogsKeepsRunningDeployAfterRollback(t *testing.T) {
+	f := newPurgeFixture(t)
+	f.policy(t, "api", 1, 7)
+	f.putService("api", "api",
+		ptask{id: "d6", desired: "shutdown", state: "failed", deploy: 6, stopped: 8 * day}, // por los días
+		ptask{id: "d6b", desired: "shutdown", state: "failed", deploy: 6, stopped: day},    // el más nuevo: queda
+		ptask{id: "d5", desired: "running", deploy: 5},
+		ptask{id: "d5old", desired: "shutdown", deploy: 5, stopped: day},
+		ptask{id: "d4", desired: "shutdown", deploy: 4, stopped: day})
+
+	n, err := f.u.Execute(context.Background())
+	if err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if got := f.removed(); !slices.Equal(got, []string{"d6", "d4"}) {
+		t.Fatalf("borró %v", got)
+	}
+	if got := f.gone("d6b", "d5", "d5old"); len(got) != 0 {
+		t.Fatalf("no debió borrar %v", got)
+	}
+}
+
+// El límite de días: una tarea detenida hace justo X días queda; una
+// detenida hace X días y 1 s se borra.
+func TestPurgeAppLogsDaysBoundary(t *testing.T) {
+	f := newPurgeFixture(t)
+	f.policy(t, "api", 0, 7)
+	f.putService("api", "api",
+		ptask{id: "run", desired: "running", deploy: 9},
+		ptask{id: "exact", desired: "shutdown", deploy: 8, stopped: 7 * day},
+		ptask{id: "over", desired: "shutdown", deploy: 7, stopped: 7*day + time.Second})
+
+	if n := f.run(t); n != 1 {
+		t.Fatalf("borró %d, esperaba 1", n)
+	}
+	if got := f.removed(); !slices.Equal(got, []string{"over"}) {
+		t.Fatalf("borró %v", got)
+	}
+}
+
+// Solo las tareas con desired state shutdown o remove: running, accepted y
+// ready nunca, aunque hayan terminado y sean viejas.
+func TestPurgeAppLogsOnlyShutdownOrRemove(t *testing.T) {
+	f := newPurgeFixture(t)
+	f.policy(t, "api", 0, 1)
+	f.putService("api", "api",
+		ptask{id: "running", desired: "running", state: "complete", deploy: 4, stopped: 10 * day},
+		ptask{id: "accepted", desired: "accepted", deploy: 4, stopped: 10 * day},
+		ptask{id: "ready", desired: "ready", deploy: 4, stopped: 10 * day},
+		ptask{id: "remove", desired: "remove", deploy: 3, stopped: 10 * day},
+		ptask{id: "shutdown", desired: "shutdown", deploy: 3, stopped: 10 * day})
+
+	if n := f.run(t); n != 2 {
+		t.Fatalf("borró %d, esperaba 2", n)
+	}
+	if got := f.removed(); !slices.Equal(got, []string{"remove", "shutdown"}) {
+		t.Fatalf("borró %v", got)
 	}
 }

@@ -30,7 +30,7 @@ const (
 	// MaxComposeBytes es el tamaño máximo de un compose (shared/domain/compose).
 	MaxComposeBytes = compose.MaxBytes
 
-	// Los máximos de la retención de logs (contrato §2.9); 0 es "sin límite".
+	// Los máximos de la retención de logs (contrato §2.13); 0 es "sin límite".
 	MaxLogKeepDeploys = 100
 	MaxLogKeepDays    = 365
 )
@@ -49,7 +49,7 @@ type App struct {
 	ConfigChangedAt time.Time
 	LastDeployedAt  *time.Time
 	CreatedAt       time.Time
-	// LogKeepDeploys y LogKeepDays son la retención de logs (contrato §2.9):
+	// LogKeepDeploys y LogKeepDays son la retención de logs (contrato §2.13):
 	// conservar los de los últimos N deploys y borrar los de más de X días.
 	// 0 es "sin límite" en esa regla; con las dos en 0 no se borra nada.
 	LogKeepDeploys int

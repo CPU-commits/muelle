@@ -484,3 +484,25 @@ func TestAppLogRetentionAPI(t *testing.T) {
 		t.Fatalf("un PATCH inválido no debe aplicarse: %v", app)
 	}
 }
+
+// Un PATCH con un campo inválido no aplica ninguno: con spec,
+// deploy_timeout_s y log_retention_days 400, es 422 en log_retention_days y
+// la app queda como estaba.
+func TestAppLogRetentionInvalidPatchIsAtomic(t *testing.T) {
+	e := newEnv(t)
+	e.seedStage(t)
+	c := e.c
+	expect := func(w *httptest.ResponseRecorder, status int) { t.Helper(); httptestutil.Expect(t, w, status) }
+	expect(c.Do("POST", appsPath, map[string]any{"slug": "api", "kind": "service", "spec": map[string]any{"image": "x:1", "port": 80}}, s), http.StatusCreated)
+	before := c.Do("GET", appsPath+"/api", nil, s).Body.String()
+
+	w := c.Do("PATCH", appsPath+"/api", map[string]any{"spec": map[string]any{"image": "x:2", "port": 81},
+		"deploy_timeout_s": 120, "log_retention_days": 400}, s)
+	expect(w, http.StatusUnprocessableEntity)
+	if code := httptestutil.ErrorCode(t, w); code != "invalid" || !strings.Contains(w.Body.String(), "log_retention_days") {
+		t.Fatalf("code=%s body=%s", code, w.Body)
+	}
+	if after := c.Do("GET", appsPath+"/api", nil, s).Body.String(); after != before {
+		t.Fatalf("la app cambió:\nantes   %s\ndespués %s", before, after)
+	}
+}

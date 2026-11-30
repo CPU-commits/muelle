@@ -142,6 +142,8 @@ Los módulos no se importan (§4.1 regla 1): cada uno declara su interfaz en su 
 
 Un `docker stack deploy` cortado por el apagado se resuelve en el próximo arranque, por el paso 2: el apagado nunca cierra un deploy, lo deja `running`.
 
+**`deploy`** también tiene el job `"retención de logs"`, cada hora y al arrancar: borra los contenedores detenidos de las tareas viejas de las apps con retención de logs, y con ellos sus logs (§2.9, §2.13). Solo los del nodo local. Con Docker caído falla, y lo reintenta en una hora.
+
 **`ingress`** (Fase 3, hecho):
 - El job `"proxy"`, cada 5 min y al arrancar, en este orden (con el proxy deshabilitado no hace nada, §3.4):
   - asegura las redes de todos los stages y conecta Caddy;
@@ -474,9 +476,10 @@ El orden de los errores: primero la app (`404`), después la query (`422`, en el
 **La retención de logs.** Swarm guarda hasta 5 tareas viejas por slot, y el contenedor detenido de cada una guarda su log: sin `deploy`, salen también sus líneas. El job "retención de logs" de deploy (cada hora, §1.2) borra esos contenedores según la retención de la app (`log_retention_deploys` y `log_retention_days`, §2.13), y con ellos sus líneas. En cada servicio de una app con alguna regla, borra el contenedor de una tarea si:
 1. es del nodo local (el de otro nodo no se puede borrar desde ahí: su log queda hasta que Swarm descarta la tarea);
 2. Swarm la dio de baja (`DesiredState` `shutdown` o `remove`): nunca una que quiere corriendo ni una que prepara para correr (`ready`);
-3. y no cumple alguna de las dos reglas: su deploy (la etiqueta `muelle.deploy`) no está entre los últimos N deploys del servicio, contados entre todas sus tareas (el actual es uno; una tarea sin la etiqueta nunca sale por esta regla), o se detuvo (`UpdatedAt`) hace más de X días.
+3. ya terminó (`State` `complete`, `failed`, `shutdown`, `rejected`, `orphaned` o `remove`): una que Swarm todavía está deteniendo tiene el contenedor corriendo;
+4. y no cumple alguna de las dos reglas: su deploy (la etiqueta `muelle.deploy`) no está entre los últimos N deploys del servicio, contados entre todas sus tareas (el actual es uno; una tarea sin la etiqueta nunca sale por esta regla), o se detuvo (`UpdatedAt`) hace más de X días (justo X días todavía queda). El deploy de las tareas que Swarm quiere corriendo siempre se conserva, aunque haya uno más nuevo que falló (después de un deploy que volvió atrás).
 
-Borra sin `force`. Un contenedor que ya no está (lo borró una corrida anterior: Swarm guarda la tarea) no es un error. Un error en una app no frena a las demás. Con Docker caído, el job falla y lo reintenta en una hora. Si borró alguno, queda en el log de muelle: `logs purgados contenedores=N`.
+Borra sin `force`. Un contenedor que ya no está (lo borró una corrida anterior: Swarm guarda la tarea) no es un error. Si el de una tarea no se puede borrar (por ejemplo, porque sigue corriendo), esa tarea se salta y siguen las demás; el error queda en el log de muelle. Un error en una app no frena a las demás. Con Docker caído, el job falla y lo reintenta en una hora. Si borró alguno, queda en el log de muelle: `logs purgados contenedores=N`.
 
 **`deploy=current`.** Cada contenedor que crea muelle lleva la etiqueta `muelle.deploy` con el id del deploy (`naming.Labels`); en Swarm está en el `ContainerSpec` de la tarea.
 1. El deploy actual es el más nuevo entre las tareas que Swarm quiere corriendo (`DesiredState` `running`). Si ninguna lleva la etiqueta, el más nuevo entre todas. Si ninguna la lleva, no se filtra (como sin `deploy`).
