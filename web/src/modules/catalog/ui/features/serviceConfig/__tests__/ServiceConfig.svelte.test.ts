@@ -49,6 +49,7 @@ const EDITS: Record<Exclude<Card, 'delete'>, () => Promise<void>> = {
 	health: () => page.getByLabelText('Path').fill('/otro'),
 	volumes: () => page.getByLabelText('Ruta del volumen 1').fill('/otro'),
 	resources: () => page.getByLabelText('Timeout del deploy').fill('600'),
+	logs: () => page.getByLabelText('Borrar los logs de más de X días').fill('30'),
 }
 
 // Cada campo que el backend puede nombrar en un 422 (vo.AppSpec, en nombres del dominio),
@@ -76,6 +77,8 @@ const CASES: [Exclude<Card, 'delete'>, string, string][] = [
 	['resources', 'resources.memoryMb', 'debe estar entre 16 y 1048576'],
 	['resources', 'resources.cpus', 'debe estar entre 0.01 y 256'],
 	['resources', 'deployTimeoutSeconds', 'debe estar entre 30 y 3600'],
+	['logs', 'logRetentionDeploys', 'debe estar entre 0 y 100'],
+	['logs', 'logRetentionDays', 'debe estar entre 0 y 365'],
 ]
 
 describe('ServiceConfig', () => {

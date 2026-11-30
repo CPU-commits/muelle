@@ -103,6 +103,8 @@
 	"catalog_error_compose_empty": "The compose file can't be empty.",
 	"catalog_error_compose_too_large": "The compose file is larger than 256 KiB.",
 	"catalog_error_timeout": "Between 30 and 3600 seconds.",
+	"catalog_error_retention_deploys": "Must be between 0 and 100.",
+	"catalog_error_retention_days": "Must be between 0 and 365.",
 	"catalog_error_unclosed_quote": "There's an unclosed quote.",
 
 	"catalog_spec_image_required": "Required (up to 512 characters).",
@@ -181,6 +183,14 @@
 	"catalog_config_stored_problem": "The saved configuration has a problem in {card}: {message}",
 	"catalog_unit_seconds": "s",
 	"catalog_unit_mb": "MB",
+
+	"catalog_retention_title": "Log retention",
+	"catalog_retention_description": "Logs that fail either rule are deleted. It runs every hour and needs no deploy.",
+	"catalog_retention_deploys": "Keep the last N deploys",
+	"catalog_retention_days": "Delete logs older than X days",
+	"catalog_retention_unlimited": "0 = no limit",
+	"catalog_retention_saved": "Log retention saved",
+	"catalog_retention_saved_body": "It applies on the next run, within an hour. No deploy needed.",
 
 	"catalog_delete_app_title": "Delete app",
 	"catalog_delete_app_description": "Deletes the app {app}, its variables and its stack {stack}. This can't be undone.",

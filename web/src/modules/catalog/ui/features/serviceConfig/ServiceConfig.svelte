@@ -4,6 +4,7 @@
 	import type { AppSummary, ServiceApp } from '../../../domain'
 	import { ConfigHeader } from '../../components/configHeader'
 	import { DeleteAppCard } from '../deleteApp'
+	import { LogRetentionCard } from '../logRetention'
 	import HealthSection from './HealthSection.svelte'
 	import ImageSection from './ImageSection.svelte'
 	import ResourcesSection from './ResourcesSection.svelte'
@@ -31,6 +32,7 @@
 			<HealthSection {vm} id={SECTION_IDS.health} />
 			<VolumesSection {vm} id={SECTION_IDS.volumes} />
 			<ResourcesSection section={vm.resources} id={SECTION_IDS.resources} />
+			<LogRetentionCard vm={vm.retention} id={SECTION_IDS.logs} />
 			<DeleteAppCard appRef={vm.ref} id={SECTION_IDS.delete} />
 		</div>
 	</SubNavLayout>

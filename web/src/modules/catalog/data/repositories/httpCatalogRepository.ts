@@ -35,6 +35,8 @@ const FIELDS: Readonly<Record<string, string>> = {
 	'resources.memory_mb': 'resources.memoryMb',
 	compose_yaml: 'composeYaml',
 	deploy_timeout_s: 'deployTimeoutSeconds',
+	log_retention_deploys: 'logRetentionDeploys',
+	log_retention_days: 'logRetentionDays',
 }
 
 const PROJECT: DomainErrorMap = {

@@ -62,6 +62,9 @@ const appBaseDtoSchema = z.object({
 	stage: z.string().min(1),
 	slug: z.string().min(1),
 	deploy_timeout_s: z.number(),
+	// La retención de logs (contrato §2.13): siempre está; 0 es "sin límite".
+	log_retention_deploys: z.number().int().nonnegative(),
+	log_retention_days: z.number().int().nonnegative(),
 	config_changed_at: z.string(),
 	last_deployed_at: z.string().nullable(),
 	pending_changes: z.boolean(),
@@ -137,4 +140,6 @@ export interface UpdateAppPayload {
 	spec?: SpecPayload
 	compose_yaml?: string
 	deploy_timeout_s?: number
+	log_retention_deploys?: number
+	log_retention_days?: number
 }

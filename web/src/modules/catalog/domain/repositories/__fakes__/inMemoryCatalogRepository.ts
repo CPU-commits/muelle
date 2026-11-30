@@ -47,6 +47,8 @@ export function fakeServiceApp(
 		slug: slug as AppSlug,
 		spec: newServiceSpec('nginx:1.27-alpine', 80),
 		deployTimeoutSeconds: 300,
+		logRetentionDeploys: 0,
+		logRetentionDays: 0,
 		configChangedAt: T0,
 		lastDeployedAt: null,
 		pendingChanges: false,
@@ -69,6 +71,8 @@ export function fakeComposeApp(
 		slug: slug as AppSlug,
 		composeYaml,
 		deployTimeoutSeconds: 300,
+		logRetentionDeploys: 0,
+		logRetentionDays: 0,
 		configChangedAt: T0,
 		lastDeployedAt: null,
 		pendingChanges: false,
@@ -220,6 +224,8 @@ export class InMemoryCatalogRepository implements CatalogRepository {
 			stage: input.stage,
 			slug: input.slug,
 			deployTimeoutSeconds: input.deployTimeoutSeconds ?? 300,
+			logRetentionDeploys: 0,
+			logRetentionDays: 0,
 			configChangedAt: T0,
 			lastDeployedAt: null,
 			pendingChanges: false,
@@ -259,6 +265,8 @@ export class InMemoryCatalogRepository implements CatalogRepository {
 		const configChangedAt = configChanged ? new Date() : current.configChangedAt
 		const common = {
 			deployTimeoutSeconds: changes.deployTimeoutSeconds ?? current.deployTimeoutSeconds,
+			logRetentionDeploys: changes.logRetentionDeploys ?? current.logRetentionDeploys,
+			logRetentionDays: changes.logRetentionDays ?? current.logRetentionDays,
 			configChangedAt,
 			pendingChanges:
 				current.lastDeployedAt !== null && configChangedAt > current.lastDeployedAt,
