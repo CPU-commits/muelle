@@ -120,3 +120,14 @@ func (h *handler) replaceDomainRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	utils.WriteJSON(w, http.StatusOK, out)
 }
+
+// listIncomingRoutes es GET {app}/incoming-routes: 200 con las reglas de
+// ruta de los dominios de otras apps que apuntan a esta.
+func (h *handler) listIncomingRoutes(w http.ResponseWriter, r *http.Request) {
+	out, err := h.uc.IncomingRoutes.Execute(r.Context(), appRef(r))
+	if err != nil {
+		h.k.Fail(w, r, err)
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, out)
+}

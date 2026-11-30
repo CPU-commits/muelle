@@ -48,6 +48,52 @@ func (uc *ListDomainRoutes) Execute(ctx context.Context, ref dto.DomainRef) (dto
 	return out, nil
 }
 
+// ListIncomingRoutes es GET {app}/incoming-routes (contrato §3.2).
+type ListIncomingRoutes struct{ d DomainDeps }
+
+func NewListIncomingRoutes(d DomainDeps) *ListIncomingRoutes { return &ListIncomingRoutes{d: d} }
+
+// Execute devuelve las reglas de ruta de los dominios de otras apps cuyo
+// destino es la app, por hostname y path_prefix ([] sin ninguna), con el
+// slug de la app dueña de cada dominio. Las de sus propios dominios no
+// están: ya salen en GET {app}/domains/{hostname}/routes. 404 si la app no
+// existe.
+func (uc *ListIncomingRoutes) Execute(ctx context.Context, ref dto.AppRef) (dto.IncomingRoutesOutput, error) {
+	app, err := uc.d.app(ctx, ref)
+	if err != nil {
+		return dto.IncomingRoutesOutput{}, err
+	}
+	domains, err := uc.d.Repo.List(ctx)
+	if err != nil {
+		return dto.IncomingRoutesOutput{}, fmt.Errorf("ingress: leyendo los dominios: %w", err)
+	}
+	routes, err := uc.d.Repo.AllRoutes(ctx)
+	if err != nil {
+		return dto.IncomingRoutesOutput{}, fmt.Errorf("ingress: leyendo las reglas de ruta: %w", err)
+	}
+	apps, err := uc.d.Catalog.Apps(context.WithoutCancel(ctx))
+	if err != nil {
+		return dto.IncomingRoutesOutput{}, fmt.Errorf("ingress: leyendo las apps: %w", err)
+	}
+	out := dto.IncomingRoutesOutput{Routes: []dto.IncomingRouteOutput{}}
+	// List viene por hostname y AllRoutes, por path_prefix en cada dominio.
+	for _, dom := range domains {
+		if dom.AppID == app.ID {
+			continue
+		}
+		for _, r := range routes[dom.ID] {
+			if r.AppID != app.ID {
+				continue
+			}
+			out.Routes = append(out.Routes, dto.IncomingRouteOutput{
+				Hostname: dom.Hostname, App: apps[dom.AppID].Slug, PathPrefix: r.PathPrefix,
+				TargetService: r.TargetService, TargetPort: r.TargetPort,
+			})
+		}
+	}
+	return out, nil
+}
+
 // ReplaceDomainRoutes es PUT {app}/domains/{hostname}/routes (contrato §3.2).
 type ReplaceDomainRoutes struct{ d DomainDeps }
 

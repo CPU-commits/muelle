@@ -155,15 +155,17 @@ func New(d Deps) *Module {
 		UpdateDomain: usecases.NewUpdateDomain(dd), DeleteDomain: usecases.NewDeleteDomain(dd),
 		AdoptDomain: usecases.NewAdoptDomain(dd), RetryDomain: usecases.NewRetryDomain(dd),
 		ListDomainRoutes: usecases.NewListDomainRoutes(dd), ReplaceDomainRoutes: usecases.NewReplaceDomainRoutes(dd),
+		IncomingRoutes: usecases.NewListIncomingRoutes(dd),
 	}
 	return m
 }
 
 // RegisterRoutes registra los errores y las rutas del módulo (contrato §3):
-// GET /api/v1/proxy y los dominios (GET/POST …/apps/{a}/domains, PATCH/DELETE
-// …/domains/{hostname}, POST …/adopt y …/retry, GET/PUT …/routes), solo con
-// sesión, salvo GET …/apps/{a}/domains y GET …/domains/{hostname}/routes,
-// que también leen con un token en su alcance (§8.1).
+// GET /api/v1/proxy, los dominios (GET/POST …/apps/{a}/domains, PATCH/DELETE
+// …/domains/{hostname}, POST …/adopt y …/retry, GET/PUT …/routes) y GET
+// …/apps/{a}/incoming-routes, solo con sesión, salvo GET …/apps/{a}/domains
+// y GET …/domains/{hostname}/routes, que también leen con un token en su
+// alcance (§8.1).
 func (m *Module) RegisterRoutes(k *utils.Kit) { inhttp.Register(k, m.httpUC) }
 
 // RegisterTools registra la herramienta MCP de ingress (contrato §8.3):

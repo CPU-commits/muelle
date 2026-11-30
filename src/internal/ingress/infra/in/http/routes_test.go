@@ -7,6 +7,11 @@ import (
 	"testing"
 
 	"github.com/CPU-commits/muelle/src/cmd/http/httptestutil"
+	"github.com/CPU-commits/muelle/src/cmd/http/utils"
+	"github.com/CPU-commits/muelle/src/internal/ingress/app/usecases"
+	reposqlite "github.com/CPU-commits/muelle/src/internal/ingress/infra/out/repository/sqlite"
+	outservice "github.com/CPU-commits/muelle/src/internal/ingress/infra/out/service"
+	"github.com/CPU-commits/muelle/src/shared/domain/entity"
 )
 
 const routesPath = apiPath + "/domains/api.tudominio.cl/routes"
@@ -100,4 +105,52 @@ func TestHTTPDomainRoutesErrors(t *testing.T) {
 	expectError(t, f.client, "GET", apiPath+"/domains/nada.tudominio.cl/routes", nil, 404, "not_found", "")
 	// El dominio es de api, no de infra.
 	expectError(t, f.client, "GET", "/api/v1/projects/auditfy/stages/staging/apps/infra/domains/api.tudominio.cl/routes", nil, 404, "not_found", "")
+}
+
+// incomingClient es un cliente con GET {app}/incoming-routes sobre la base
+// de f (los dominios y sus reglas se crean con f.client), con la misma
+// sesión s y el mismo token tok.
+func incomingClient(t *testing.T, f *domainsFixture) *httptestutil.Client {
+	t.Helper()
+	d := usecases.DomainDeps{Repo: reposqlite.NewDomains(f.db), Catalog: outservice.NewCatalogReader(f.db)}
+	return httptestutil.New(t, httptestutil.FakeAuth{
+		Sessions: map[string]entity.Principal{"s": {UserID: 1, Username: "felipe"}},
+		Tokens: map[string]entity.Principal{
+			"tok": {Token: &entity.TokenScope{ID: 1, Name: "ci", ProjectSlug: "auditfy", StageSlug: "staging"}},
+		},
+	}, func(k *utils.Kit) { Register(k, UseCases{IncomingRoutes: usecases.NewListIncomingRoutes(d)}) })
+}
+
+// GET {app}/incoming-routes (contrato §3.2), solo con sesión: las reglas de
+// los dominios de otras apps que apuntan a la app, con la app dueña del
+// dominio; las del dominio propio no están. Un token es 403
+// token_not_allowed aunque esté en su alcance; una app que no existe, 404.
+func TestHTTPIncomingRoutes(t *testing.T) {
+	f := newDomainsFixture(t)
+	f.create(t, "api.tudominio.cl")
+	w := f.client.Do("PUT", routesPath, `{"routes":[`+
+		`{"path_prefix":"/webhooks","app":"infra","target_service":"extractor","target_port":8080},`+
+		`{"path_prefix":"/api/v1","app":"api","target_service":"api","target_port":3001}]}`, httptestutil.WithSession("s"))
+	httptestutil.Expect(t, w, http.StatusOK)
+	c := incomingClient(t, f)
+	const infraPath = "/api/v1/projects/auditfy/stages/staging/apps/infra"
+
+	w = c.Do("GET", infraPath+"/incoming-routes", nil, httptestutil.WithSession("s"))
+	expectBody(t, w, http.StatusOK,
+		`{"routes":[{"hostname":"api.tudominio.cl","app":"api","path_prefix":"/webhooks","target_service":"extractor","target_port":8080}]}`)
+	w = c.Do("GET", apiPath+"/incoming-routes", nil, httptestutil.WithSession("s"))
+	expectBody(t, w, http.StatusOK, `{"routes":[]}`)
+
+	w = c.Do("GET", infraPath+"/incoming-routes", nil, httptestutil.WithBearer("tok"))
+	httptestutil.Expect(t, w, http.StatusForbidden)
+	if code := httptestutil.ErrorCode(t, w); code != "token_not_allowed" {
+		t.Fatalf("GET con token: %s", code)
+	}
+	expectError(t, c, "GET", "/api/v1/projects/auditfy/stages/staging/apps/nada/incoming-routes", nil, 404, "not_found", "")
+
+	// GET …/domains/{hostname}/routes sigue igual: todas las reglas del dominio.
+	w = f.client.Do("GET", routesPath, nil, httptestutil.WithSession("s"))
+	expectBody(t, w, http.StatusOK, `{"routes":[`+
+		`{"path_prefix":"/api/v1","app":"api","target_service":"api","target_port":3001},`+
+		`{"path_prefix":"/webhooks","app":"infra","target_service":"extractor","target_port":8080}]}`)
 }

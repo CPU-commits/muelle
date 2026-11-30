@@ -31,3 +31,20 @@ type RouteOutput struct {
 type RoutesOutput struct {
 	Routes []RouteOutput `json:"routes"`
 }
+
+// IncomingRouteOutput es una regla de ruta de un dominio de otra app que
+// apunta a la app de GET {app}/incoming-routes: app es el slug de la app
+// dueña del dominio, donde se edita.
+type IncomingRouteOutput struct {
+	Hostname      string `json:"hostname"`
+	App           string `json:"app"`
+	PathPrefix    string `json:"path_prefix"`
+	TargetService string `json:"target_service"`
+	TargetPort    int    `json:"target_port"`
+}
+
+// IncomingRoutesOutput es la respuesta de GET {app}/incoming-routes: las
+// reglas por hostname y path_prefix; nunca nil.
+type IncomingRoutesOutput struct {
+	Routes []IncomingRouteOutput `json:"routes"`
+}
