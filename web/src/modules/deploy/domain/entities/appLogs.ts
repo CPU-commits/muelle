@@ -1,4 +1,4 @@
-// Los logs en vivo de un servicio (`GET …/apps/{a}/logs?service&tail|since&follow`, SSE): lo
+// Los logs en vivo de un servicio (`GET …/apps/{a}/logs?service&tail|since&follow&deploy`, SSE): lo
 // que Docker devuelve de sus tareas. muelle no guarda nada (spec §10).
 
 export type LogStream = 'stdout' | 'stderr'
@@ -33,6 +33,16 @@ export const LOG_TAILS = [100, 200, 500] as const
 export type LogTail = (typeof LOG_TAILS)[number] | 0
 export const DEFAULT_LOG_TAIL: LogTail = 200
 
+/**
+ * De qué deploys son las líneas:
+ * - `current`: del deploy actual (el más nuevo que Swarm quiere corriendo) y de los que
+ *   vengan después; un deploy durante el stream sigue saliendo;
+ * - `all`: de todas las tareas que Swarm guarda, también las de deploys anteriores.
+ */
+export const LOG_DEPLOY_SCOPES = ['current', 'all'] as const
+export type LogDeployScope = (typeof LOG_DEPLOY_SCOPES)[number]
+export const DEFAULT_LOG_DEPLOY_SCOPE: LogDeployScope = 'current'
+
 export interface AppLogsQuery {
 	readonly service: string
 	/** Las últimas N (sin `since`). */
@@ -43,6 +53,8 @@ export interface AppLogsQuery {
 	 * de ese milisegundo vuelven a llegar y el panel descarta las que ya tenía.
 	 */
 	readonly since?: Date
+	/** Solo las líneas del deploy actual (contrato §2.9); sin esto, las de todas las tareas. */
+	readonly deploy?: 'current'
 }
 
 /** El máximo de `tail` que acepta el backend. */

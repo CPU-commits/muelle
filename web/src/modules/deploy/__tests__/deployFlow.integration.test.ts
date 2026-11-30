@@ -642,6 +642,51 @@ describe('logs en vivo', () => {
 		expect(after.map((line) => line.text)).toEqual(before.slice(-3).map((line) => line.text))
 	})
 
+	it('con deploy=current el mock manda solo lo de las tareas del deploy actual; sin él, también lo de antes', async () => {
+		const { id } = await deployUseCases.createDeploy({
+			app: APP,
+			services: ['api'],
+			overrides: { api: 'ghcr.io/auditfy/api:v2' },
+		})
+		await collect(
+			deployUseCases.followDeployLog(
+				{ app: APP, id, live: true },
+				new AbortController().signal,
+			),
+		)
+		const { startedAt } = await deployUseCases.getDeploy(APP, id)
+		if (!startedAt) throw new Error('sin started_at')
+
+		const all = new AbortController()
+		const before = (
+			await collect(
+				deployUseCases.streamAppLogs(
+					{ app: APP, service: 'api', tail: 100, deploy: 'all' },
+					all.signal,
+				),
+				101,
+			)
+		).flatMap((event) => (event.kind === 'line' ? [event.line] : []))
+		all.abort()
+		// Las últimas 100 (una cada ~1,1 s): casi todas, de las tareas del deploy anterior.
+		expect(before).toHaveLength(100)
+		expect(before[0]?.time?.getTime()).toBeLessThan(startedAt.getTime())
+
+		const current = new AbortController()
+		const events = await collect(
+			deployUseCases.streamAppLogs(
+				{ app: APP, service: 'api', tail: 100, deploy: 'current' },
+				current.signal,
+			),
+			2,
+		)
+		current.abort()
+		// Lo de antes no vuelve: la primera línea ya es del deploy nuevo (la que viene).
+		expect(events[0]).toEqual({ kind: 'open' })
+		const first = events[1]?.kind === 'line' ? events[1].line : null
+		expect(first?.time?.getTime()).toBeGreaterThanOrEqual(startedAt.getTime())
+	})
+
 	it('si el stream no abre porque la sesión venció, es UnauthorizedError (y no se reintenta)', async () => {
 		authDb.reset()
 		const result = collect(
@@ -859,6 +904,32 @@ describe('contrato de la Fase 2', () => {
 		expect(urls[0]?.searchParams.get('since')).toBe('2026-10-10T14:31:51.517Z')
 		expect(urls[0]?.searchParams.has('tail')).toBe(false)
 		expect(urls[0]?.searchParams.get('follow')).toBe('1')
+		expect(urls[0]?.searchParams.has('deploy')).toBe(false)
+	})
+
+	it('con el deploy actual manda deploy=current, con tail y al reconectar con since', async () => {
+		const urls: URL[] = []
+		server.use(
+			http.get(api(`${APP_PATH}/logs`), ({ request }) => {
+				urls.push(new URL(request.url))
+				return sseBody(['event: end\ndata: eof'])
+			}),
+		)
+		const since = new Date('2026-10-10T14:31:51.517Z')
+		for (const input of [
+			{ app: APP, service: 'api', tail: 200, deploy: 'current' },
+			{ app: APP, service: 'api', tail: 200, since, deploy: 'current' },
+			{ app: APP, service: 'api', tail: 200, deploy: 'all' },
+		] as const) {
+			await collect(deployUseCases.streamAppLogs(input, new AbortController().signal))
+		}
+
+		const queries = urls.map((url) => Object.fromEntries(url.searchParams))
+		expect(queries).toEqual([
+			{ service: 'api', tail: '200', follow: '1', deploy: 'current' },
+			{ service: 'api', since: '2026-10-10T14:31:51.517Z', follow: '1', deploy: 'current' },
+			{ service: 'api', tail: '200', follow: '1' },
+		])
 	})
 
 	it('el SSE del log responde 422 offset (antes de abrir) con un offset que pasa el log', async () => {
@@ -899,6 +970,9 @@ describe('contrato de la Fase 2', () => {
 		[{ service: 'noexiste', tail: 99_999 }, 'tail'],
 		[{ service: 'noexiste', since: 'ayer' }, 'since'],
 		[{ service: 'NoEsUnSlug' }, 'service'],
+		[{ service: 'api', deploy: '143' }, 'deploy'],
+		[{ service: 'noexiste', deploy: 'all' }, 'deploy'],
+		[{ service: 'api', follow: 2, deploy: '143' }, 'follow'],
 	] as const)('el mock valida la query como el backend: %j es 422 %s', async (query, field) => {
 		const error = await client
 			.get(`/projects/auditfy/stages/staging/apps/api/logs`, { query })
@@ -906,6 +980,17 @@ describe('contrato de la Fase 2', () => {
 		expect(error).toBeInstanceOf(ApiError)
 		expect((error as ApiError).status).toBe(422)
 		expect((error as ApiError).message).toMatch(new RegExp(`^${field}: `))
+	})
+
+	it('el mock dice qué acepta deploy, como el backend', async () => {
+		const error = await client
+			.get(`/projects/auditfy/stages/staging/apps/api/logs`, {
+				query: { service: 'api', deploy: 'anterior' },
+			})
+			.catch((caught: unknown) => caught)
+		expect(error).toBeInstanceOf(ApiError)
+		expect((error as ApiError).status).toBe(422)
+		expect((error as ApiError).message).toBe('deploy: tiene que ser current')
 	})
 
 	it('el mock pide el servicio, como el backend (422 service)', async () => {

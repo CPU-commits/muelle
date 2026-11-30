@@ -8,9 +8,12 @@ import {
 	type AppLogLine,
 	type AppRef,
 	type AppStatus,
+	DEFAULT_LOG_DEPLOY_SCOPE,
 	DEFAULT_LOG_TAIL,
+	LOG_DEPLOY_SCOPES,
 	LOG_LINE_CAP,
 	LOG_TAILS,
+	type LogDeployScope,
 	type LogTail,
 	logTasks,
 	makeResumeFilter,
@@ -76,17 +79,26 @@ export const DEFAULT_LOG_TIMING: LogTiming = {
 /** Cada cuánto se pintan las líneas que llegaron (un log ruidoso no repinta por línea). */
 export const LOG_FLUSH_MS = 100
 
+/** Lo que define un stream, además de la app y el servicio: cambiarlo empieza otro. */
+interface StreamOptions {
+	readonly tail: LogTail
+	readonly deploy: LogDeployScope
+}
+
 /** `expired`: el stream llegó a su hora de vida (`end` con `timeout`). */
 type ConnectOutcome = 'closed' | 'asleep' | 'unauthorized' | 'ended' | 'expired'
 
-// Logs (App-Logs.dc.html): en vivo por SSE desde Docker, por servicio. Pausar congela lo
-// que se ve y guarda lo que llega; reanudar lo suma. En memoria quedan las últimas
-// LOG_LINE_CAP líneas (también en pausa). Si el stream se corta, vuelve a conectar solo
-// (1, 2, 4… hasta 30 s) desde la hora de la última línea; con la pestaña oculta más de
-// 30 s lo cierra y lo retoma al volver.
+// Logs (App-Logs.dc.html): en vivo por SSE desde Docker, por servicio. Abre en el deploy
+// actual (`deploy=current`); "Todos los deploys" suma las tareas de los anteriores. Pausar
+// congela lo que se ve y guarda lo que llega; reanudar lo suma. En memoria quedan las
+// últimas LOG_LINE_CAP líneas (también en pausa). Si el stream se corta, vuelve a conectar
+// solo (1, 2, 4… hasta 30 s) desde la hora de la última línea, con el mismo deploy; con la
+// pestaña oculta más de 30 s lo cierra y lo retoma al volver.
 export class LogsViewModel {
 	selectedService = $state<string | null>(null)
 	tail = $state<LogTail>(DEFAULT_LOG_TAIL)
+	/** De qué deploys: el actual (y los que vengan) o todos los que Swarm guarda. */
+	deployScope = $state<LogDeployScope>(DEFAULT_LOG_DEPLOY_SCOPE)
 	/** La tarea elegida (`api.1`); vacío = todas. */
 	task = $state('')
 	query = $state('')
@@ -101,6 +113,7 @@ export class LogsViewModel {
 	pending = $state.raw<readonly KeyedLine[]>([])
 
 	readonly tailOptions = LOG_TAILS
+	readonly deployScopeOptions = LOG_DEPLOY_SCOPES
 	readonly cap = LOG_LINE_CAP
 
 	readonly #props: () => LogsProps
@@ -145,15 +158,15 @@ export class LogsViewModel {
 				: (this.services[0] ?? null),
 		)
 
-		// Otra app, otro servicio u otras líneas iniciales: otro stream, de cero.
+		// Otra app, otro servicio, otras líneas iniciales u otros deploys: otro stream, de cero.
 		$effect(() => {
 			const ref = this.ref
 			const service = this.service
-			const tail = this.tail
+			const stream = { tail: this.tail, deploy: this.deployScope }
 			void this.#session
 			if (service === null) return
 			const controller = new AbortController()
-			untrack(() => void this.#run(ref, service, tail, controller.signal))
+			untrack(() => void this.#run(ref, service, stream, controller.signal))
 			return () => {
 				controller.abort()
 				this.#cancelFlush()
@@ -201,6 +214,8 @@ export class LogsViewModel {
 		if (this.isFiltering && this.lines.length > 0) return m.deploy_logs_no_match()
 		if (this.connection === 'connecting') return m.deploy_logs_connecting()
 		if (this.connection === 'ended') return m.deploy_logs_ended_empty()
+		// El deploy actual puede no haber escrito nada todavía (las de antes no salen).
+		if (this.deployScope === 'current') return m.deploy_logs_waiting_current()
 		return m.deploy_logs_waiting()
 	}
 
@@ -222,6 +237,12 @@ export class LogsViewModel {
 		const value = Number(raw)
 		const tail = LOG_TAILS.find((option) => option === value)
 		if (tail !== undefined) this.tail = tail
+	}
+
+	/** Como cambiar de servicio: lo que se veía era de otros deploys, se empieza de cero. */
+	setDeployScope = (raw: string): void => {
+		const scope = LOG_DEPLOY_SCOPES.find((option) => option === raw)
+		if (scope !== undefined) this.deployScope = scope
 	}
 
 	setTask = (task: string): void => {
@@ -266,7 +287,12 @@ export class LogsViewModel {
 		this.#session += 1
 	}
 
-	async #run(ref: AppRef, service: string, tail: LogTail, signal: AbortSignal): Promise<void> {
+	async #run(
+		ref: AppRef,
+		service: string,
+		stream: StreamOptions,
+		signal: AbortSignal,
+	): Promise<void> {
 		this.#incoming = []
 		this.lines = []
 		this.pending = []
@@ -280,7 +306,7 @@ export class LogsViewModel {
 				continue
 			}
 			const started = Date.now()
-			const outcome = await this.#connect(ref, service, tail, signal)
+			const outcome = await this.#connect(ref, service, stream, signal)
 			if (signal.aborted) return
 			if (outcome === 'unauthorized') {
 				this.connection = 'stopped'
@@ -317,7 +343,7 @@ export class LogsViewModel {
 	async #connect(
 		ref: AppRef,
 		service: string,
-		tail: LogTail,
+		stream: StreamOptions,
 		outer: AbortSignal,
 	): Promise<ConnectOutcome> {
 		const controller = new AbortController()
@@ -330,14 +356,21 @@ export class LogsViewModel {
 		}
 		this.#closeForHidden = closeForHidden
 		// Con líneas ya vistas se sigue desde la última (`since` es inclusivo): lo de antes, y
-		// lo de ese milisegundo que ya estaba, se descarta. Sin ninguna, `tail` de nuevo.
+		// lo de ese milisegundo que ya estaba, se descarta. Sin ninguna, `tail` de nuevo. El
+		// `deploy` es siempre el del stream: una reconexión no cambia de qué deploys son.
 		const point = this.#resume.point()
 		const isRepeat = point ? makeResumeFilter(point) : null
 		let opened = false
 		let ended: 'eof' | 'timeout' | null = null
 		this.connection = 'connecting'
 		try {
-			const input = { app: ref, service, tail, ...(point ? { since: point.since } : {}) }
+			const input = {
+				app: ref,
+				service,
+				tail: stream.tail,
+				deploy: stream.deploy,
+				...(point ? { since: point.since } : {}),
+			}
 			for await (const event of streamAppLogs(input, controller.signal)) {
 				if (controller.signal.aborted) break
 				if (event.kind === 'open') {

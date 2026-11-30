@@ -406,11 +406,15 @@ function appLogLine(app: MockApp, service: string, sequence: number): string {
 	})
 }
 
-/** Desde dónde: las últimas `tail` líneas, o todo lo escrito desde `since` (inclusivo, como Docker). */
-/** Las últimas `tail` o, con `since`, todo lo escrito desde ahí (inclusivo), hasta 5000. */
+/**
+ * Las últimas `tail` o, con `since`, todo lo escrito desde ahí (inclusivo), hasta 5000. Con
+ * `deploy=current`, `floor` es cuándo arrancó la tarea del deploy actual: lo de antes es de
+ * las tareas de deploys anteriores y no sale (las que siguen, sí, aunque llegue otro deploy).
+ */
 interface LogStart {
 	readonly tail: number
 	readonly since: number | null
+	readonly floor: number | null
 }
 
 function appLogStream(
@@ -423,10 +427,14 @@ function appLogStream(
 	return sseResponse(request, async (send, isOpen) => {
 		const now = Date.now()
 		const last = Math.floor(now / APP_LOG_TICK_MS)
-		const first =
+		const fromTail =
 			start.since === null
 				? last - start.tail + 1
 				: Math.max(Math.ceil(start.since / APP_LOG_TICK_MS), last - MAX_LOG_TAIL + 1)
+		const first =
+			start.floor === null
+				? fromTail
+				: Math.max(fromTail, Math.ceil(start.floor / APP_LOG_TICK_MS))
 		for (let sequence = first; sequence <= last; sequence += 1) {
 			if (!send(sseEvent('log', appLogLine(app, service, sequence)))) return
 		}
@@ -633,11 +641,17 @@ export const deployHandlers: RequestHandler[] = [
 		const followParam = url.searchParams.get('follow') ?? ''
 		if (!['', '0', '1'].includes(followParam)) return invalid('follow', 'tiene que ser 0 o 1')
 		const follow = followParam === '1'
-		if (!deployDb.swarmServices(app, Date.now()).includes(service)) {
+		// `current`: solo las tareas del deploy actual. Vacío o ausente: todas las que Swarm guarda.
+		const deployParam = url.searchParams.get('deploy') ?? ''
+		if (!['', 'current'].includes(deployParam))
+			return invalid('deploy', 'tiene que ser current')
+		const now = Date.now()
+		if (!deployDb.swarmServices(app, now).includes(service)) {
 			return apiError(404, 'not_found', `no existe el servicio "${service}"`)
 		}
+		const floor = deployParam === 'current' ? deployDb.currentTasksSince(app, now) : null
 		return since === null
-			? appLogStream(request, app, service, { tail, since: null }, follow)
-			: appLogStream(request, app, service, { tail: MAX_LOG_TAIL, since }, follow)
+			? appLogStream(request, app, service, { tail, since: null, floor }, follow)
+			: appLogStream(request, app, service, { tail: MAX_LOG_TAIL, since, floor }, follow)
 	}),
 ]

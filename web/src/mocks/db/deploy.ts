@@ -675,6 +675,22 @@ export const deployDb = {
 		return current ? current.startAt : null
 	},
 
+	/**
+	 * Desde cuándo escriben las tareas del deploy actual de los logs (`deploy=current`, contrato
+	 * §2.9): el más nuevo que Swarm quiere corriendo, un `succeeded` o uno `running` que ya
+	 * arrancó su tarea nueva (uno que falló vuelve a las tareas de antes). Es la hora en que
+	 * arrancó esa tarea: lo de antes es de las tareas de los deploys anteriores. null sin uno.
+	 */
+	currentTasksSince(app: MockApp, now: number): number | null {
+		for (const deploy of [...app.deploys].sort((a, b) => b.id - a.id)) {
+			const { status } = view(app, deploy, now)
+			const { newTaskAt } = scriptFor(app, deploy)
+			if (newTaskAt === null || now < deploy.startAt + newTaskAt) continue
+			if (status === 'succeeded' || status === 'running') return deploy.startAt + newTaskAt
+		}
+		return null
+	},
+
 	/** Los servicios que corren en Swarm: los del deploy actual, por nombre ([] sin uno). */
 	swarmServices(app: MockApp, now: number): string[] {
 		const current = this.current(app, now)

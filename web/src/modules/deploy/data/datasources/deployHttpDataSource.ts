@@ -85,20 +85,25 @@ export const deployHttpDataSource = {
 		return eventStream(url, [DEPLOY_LOG_EVENT, DEPLOY_STATUS_EVENT], signal)
 	},
 
-	/** SSE `…/logs?service&(tail|since)&follow=1`: eventos `log` (una línea JSON) y `end`. */
+	/** SSE `…/logs?service&(tail|since)&follow=1&deploy`: eventos `log` (una línea JSON) y `end`. */
 	streamAppLogs(
 		app: AppRef,
 		service: string,
 		tail: LogTail,
 		since: Date | null,
+		deploy: 'current' | null,
 		signal: AbortSignal,
 	): AsyncGenerator<StreamItem, void, undefined> {
 		// Al reconectar va `since` (la hora de la última línea) en vez de `tail`: todo lo
 		// escrito desde ahí, hasta 5000. Un backend que todavía no lo soporta lo ignora y manda
-		// las últimas 200 (su `tail` por defecto): el panel descarta lo repetido.
-		const query = since
-			? { service, since: since.toISOString(), follow: 1 }
-			: { service, tail, follow: 1 }
+		// las últimas 200 (su `tail` por defecto): el panel descarta lo repetido. `deploy` va
+		// igual en las dos: sin él, el backend manda las líneas de todas las tareas.
+		const query = {
+			service,
+			...(since ? { since: since.toISOString() } : { tail }),
+			follow: 1,
+			...(deploy ? { deploy } : {}),
+		}
 		const url = apiUrl(`${appPath(app)}/logs`, query)
 		return eventStream(url, [APP_LOG_EVENT, APP_LOG_END_EVENT], signal)
 	},

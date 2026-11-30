@@ -281,16 +281,22 @@ cambio de alto del contenido (una línea larga que se parte, una que se pinta re
 llegar al final por `content-visibility`) vuelve a bajar: la última línea queda a la vista.
 Solo deja de seguir cuando quien lee sube (rueda, teclado o la barra).
 
-## `GET {app}/logs?service=<s>&tail=<n>&follow=1` → `text/event-stream`
+## `GET {app}/logs?service=<s>&tail=<n>&follow=1&deploy=current` → `text/event-stream`
 
-Los logs en vivo de un servicio (no se guarda nada).
+Los logs en vivo de un servicio (no se guarda nada). La pantalla abre en **"Deploy actual"**
+(`deploy=current`) y el selector de al lado del servicio deja pasar a **"Todos los deploys"**
+(sin `deploy`). Cambiarlo es como cambiar de servicio: borra las líneas (también las de la
+pausa) y abre otro stream de cero, con `tail`; cambiar de servicio deja el que estaba elegido.
+Mientras el deploy actual no escribió nada, la caja dice "Esperando líneas del deploy
+actual…".
 
-| Query     | Qué                                                                                                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `service` | El nombre corto. **Obligatorio**: sin él, `422 invalid` con `service: es obligatorio`. Si no existe en Swarm, `404 not_found`                                             |
-| `tail`    | De 0 a 5000 (200 por defecto). El panel manda 100, 200 o 500                                                                                                              |
-| `follow`  | Siempre `1` desde el panel (vacío o `0` manda las líneas, un `end` y cierra; otro valor es `422 follow`)                                                                  |
-| `since`   | Al reconectar, **en vez de `tail`**: la hora de la última línea (RFC 3339 con ms). Todo lo escrito desde ahí, inclusive, hasta 5000. Con los dos, el backend mira `since` |
+| Query     | Qué                                                                                                                                                                                                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `service` | El nombre corto. **Obligatorio**: sin él, `422 invalid` con `service: es obligatorio`. Si no existe en Swarm, `404 not_found`                                                                                                                                                           |
+| `tail`    | De 0 a 5000 (200 por defecto). El panel manda 100, 200 o 500                                                                                                                                                                                                                            |
+| `follow`  | Siempre `1` desde el panel (vacío o `0` manda las líneas, un `end` y cierra; otro valor es `422 follow`)                                                                                                                                                                                |
+| `since`   | Al reconectar, **en vez de `tail`**: la hora de la última línea (RFC 3339 con ms). Todo lo escrito desde ahí, inclusive, hasta 5000. Con los dos, el backend mira `since`                                                                                                               |
+| `deploy`  | `current`: solo las líneas de las tareas del deploy actual (el más nuevo que Swarm quiere corriendo) y de los que vengan después: un deploy durante el stream sigue saliendo. Sin él, las de todas las tareas que Swarm guarda, también de deploys anteriores. Otro valor: `422 deploy` |
 
 El orden de los errores: la app (`404`), la query (`422`, en el orden de la tabla) y el
 servicio en Swarm (`404`, `503`).
@@ -328,8 +334,9 @@ logfmt o `level`/`severity` de un JSON).
   el cliente HTTP manda al login y no se reintenta. Un `429` (más de 8 streams abiertos por
   la misma sesión, contando los de deploys) tampoco se ve: espera como cualquier otro.
 - **Pestaña oculta más de 30 s**: cierra el stream y lo retoma al volver.
-- **Al reconectar** manda `since` (sin `tail`), y descarta lo de antes de `since` y, de ese
-  mismo milisegundo, tantas copias de cada línea como ya tenía. Un backend sin `since` (lo
+- **Al reconectar** manda `since` (sin `tail`) con el mismo `deploy` que tenía el stream, y
+  descarta lo de antes de `since` y, de ese mismo milisegundo, tantas copias de cada línea
+  como ya tenía. Un backend sin `since` (lo
   ignoraría y mandaría las últimas 200) tampoco haría repetir: quedaría un hueco.
 - Si el log de Docker se corta por otra causa, el stream se cierra sin `end`: es un corte,
   y el panel reconecta con `since`.
@@ -365,7 +372,8 @@ logfmt o `level`/`severity` de un JSON).
 
 Siguen el contrato (offsets en bytes, chunks de hasta 64 KiB, `status` al conectar solo si
 no terminó, `: ping`, `end`, los `422` de la query de los logs en el orden del backend —
-`service`, `tail`, `since`, `follow`— antes del `404` del servicio, la retención de 22). Los
+`service`, `tail`, `since`, `follow`, `deploy`— antes del `404` del servicio, la retención
+de 22). Los
 deploys se calculan con la hora, así el polling y el SSE ven lo mismo y un F5 no los pierde.
 La primera vez que se abre una app se siembra el historial del diseño (#139–#143) y un #144
 que pasa `queued → running → succeeded` en ~10 s.
@@ -398,10 +406,14 @@ que pasa `queued → running → succeeded` en ~10 s.
 - Las réplicas del slot 2 corren en `worker-1`: su CPU y memoria vienen en null.
 - Los logs en vivo son una línea cada ~1,1 s, la misma para la misma hora en cada stream:
   `since` devuelve exactamente lo escrito desde ahí. A los 15 min, `end` con `timeout`.
+- Con `deploy=current`, los logs empiezan cuando arrancó la tarea nueva del deploy actual (el
+  más nuevo `succeeded`, o `running` con su tarea ya arrancada): lo de antes es de las tareas
+  de los deploys anteriores y solo sale con "Todos los deploys". Con el #144 que se siembra en
+  curso, a los pocos segundos de abrir la app "Deploy actual" muestra solo lo nuevo.
 
 ## Diferencias con el contrato
 
-Ninguna: lo de arriba es lo que dice el contrato (`since` ya está en §2.9;
+Ninguna: lo de arriba es lo que dice el contrato (`since` y `deploy` ya están en §2.9;
 `requested_images` y `routes_warning` en §2.1, desde la revisión del 2026-10-17, §7). Los
 dos son obligatorios en el DTO: el panel va embebido en el mismo binario que el backend
 (contrato §5.5), y un deploy sin ellos es un `ContractError`.
