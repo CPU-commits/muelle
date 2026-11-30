@@ -20,7 +20,7 @@ var _ repository.AppRepository = (*AppRepository)(nil)
 func NewAppRepository(db *sqlitedb.DB) *AppRepository { return &AppRepository{db: db} }
 
 const appSelect = `SELECT a.id, a.stage_id, p.slug, s.slug, a.slug, a.kind, a.spec, a.compose_yaml,
-	a.deploy_timeout_s, a.config_changed_at, a.last_deployed_at, a.created_at
+	a.deploy_timeout_s, a.log_keep_deploys, a.log_keep_days, a.config_changed_at, a.last_deployed_at, a.created_at
 	FROM apps a JOIN stages s ON s.id = a.stage_id JOIN projects p ON p.id = s.project_id`
 
 // specColumns devuelve spec y compose_yaml como columnas: la que no
@@ -41,9 +41,10 @@ func (r *AppRepository) Create(ctx context.Context, a *entity.App) error {
 		return err
 	}
 	res, err := r.db.Conn(ctx).ExecContext(ctx,
-		`INSERT INTO apps (stage_id, slug, kind, spec, compose_yaml, deploy_timeout_s, config_changed_at, last_deployed_at, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.StageID, a.Slug, string(a.Kind), spec, compose, a.DeployTimeoutS,
+		`INSERT INTO apps (stage_id, slug, kind, spec, compose_yaml, deploy_timeout_s, log_keep_deploys, log_keep_days,
+			config_changed_at, last_deployed_at, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.StageID, a.Slug, string(a.Kind), spec, compose, a.DeployTimeoutS, a.LogKeepDeploys, a.LogKeepDays,
 		sqlitedb.Millis(a.ConfigChangedAt), sqlitedb.NullMillis(a.LastDeployedAt), sqlitedb.Millis(a.CreatedAt))
 	if sqlitedb.IsForeignKey(err) {
 		// Mapear cualquier error de clave foránea a ErrNotFound es correcto solo
@@ -96,8 +97,9 @@ func (r *AppRepository) Update(ctx context.Context, a entity.App) error {
 		return err
 	}
 	res, err := r.db.Conn(ctx).ExecContext(ctx,
-		`UPDATE apps SET spec = ?, compose_yaml = ?, deploy_timeout_s = ?, config_changed_at = ? WHERE id = ?`,
-		spec, compose, a.DeployTimeoutS, sqlitedb.Millis(a.ConfigChangedAt), a.ID)
+		`UPDATE apps SET spec = ?, compose_yaml = ?, deploy_timeout_s = ?, log_keep_deploys = ?, log_keep_days = ?,
+			config_changed_at = ? WHERE id = ?`,
+		spec, compose, a.DeployTimeoutS, a.LogKeepDeploys, a.LogKeepDays, sqlitedb.Millis(a.ConfigChangedAt), a.ID)
 	if err != nil {
 		return err
 	}
@@ -131,7 +133,7 @@ func scanApp(sc scanner) (entity.App, error) {
 	var changed, created int64
 	var deployed sql.NullInt64
 	err := sc.Scan(&a.ID, &a.StageID, &a.ProjectSlug, &a.StageSlug, &a.Slug, &kind, &spec, &compose,
-		&a.DeployTimeoutS, &changed, &deployed, &created)
+		&a.DeployTimeoutS, &a.LogKeepDeploys, &a.LogKeepDays, &changed, &deployed, &created)
 	if err != nil {
 		return entity.App{}, err
 	}

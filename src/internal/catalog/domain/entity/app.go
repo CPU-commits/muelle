@@ -29,6 +29,10 @@ const (
 
 	// MaxComposeBytes es el tamaño máximo de un compose (shared/domain/compose).
 	MaxComposeBytes = compose.MaxBytes
+
+	// Los máximos de la retención de logs (contrato §2.9); 0 es "sin límite".
+	MaxLogKeepDeploys = 100
+	MaxLogKeepDays    = 365
 )
 
 // App es un servicio de formulario (Spec) o un compose (ComposeYAML), nunca ambos.
@@ -45,6 +49,11 @@ type App struct {
 	ConfigChangedAt time.Time
 	LastDeployedAt  *time.Time
 	CreatedAt       time.Time
+	// LogKeepDeploys y LogKeepDays son la retención de logs (contrato §2.9):
+	// conservar los de los últimos N deploys y borrar los de más de X días.
+	// 0 es "sin límite" en esa regla; con las dos en 0 no se borra nada.
+	LogKeepDeploys int
+	LogKeepDays    int
 }
 
 // NewServiceApp crea una app de formulario. Valida el spec y guarda su JSON
@@ -141,6 +150,34 @@ func (a *App) SetDeployTimeout(s int) error {
 		return err
 	}
 	a.DeployTimeoutS = s
+	return nil
+}
+
+// SetLogRetention cambia la retención de logs: deploys entre 0 y
+// MaxLogKeepDeploys, days entre 0 y MaxLogKeepDays. No cuenta como cambio de
+// configuración (no es parte del stack). Si uno es inválido, no cambia ninguno.
+func (a *App) SetLogRetention(deploys, days int) error {
+	if err := ValidateLogKeepDeploys(deploys); err != nil {
+		return err
+	}
+	if err := ValidateLogKeepDays(days); err != nil {
+		return err
+	}
+	a.LogKeepDeploys, a.LogKeepDays = deploys, days
+	return nil
+}
+
+func ValidateLogKeepDeploys(n int) error {
+	if n < 0 || n > MaxLogKeepDeploys {
+		return validate.Errorf("log_retention_deploys", "debe estar entre 0 y %d", MaxLogKeepDeploys)
+	}
+	return nil
+}
+
+func ValidateLogKeepDays(n int) error {
+	if n < 0 || n > MaxLogKeepDays {
+		return validate.Errorf("log_retention_days", "debe estar entre 0 y %d", MaxLogKeepDays)
+	}
 	return nil
 }
 

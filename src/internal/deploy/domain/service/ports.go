@@ -56,6 +56,23 @@ type Apps interface {
 	MarkDeployed(ctx context.Context, appID int64, at time.Time) error
 }
 
+// LogRetention es la retención de logs de una app (apps.log_keep_deploys y
+// log_keep_days, de catalog; contrato §2.9). 0 es "sin límite" en esa regla.
+type LogRetention struct {
+	Project, Stage, Slug string
+	// KeepDeploys conserva los contenedores de los últimos N deploys de cada servicio.
+	KeepDeploys int
+	// KeepDays borra los de las tareas que se detuvieron hace más de X días.
+	KeepDays int
+}
+
+// LogRetentions lee la retención de logs de las apps (tabla apps, §4.1 regla 1).
+type LogRetentions interface {
+	// WithLogRetention son las apps con alguna regla (KeepDeploys o KeepDays
+	// mayor que 0), ordenadas por proyecto, stage y app; [] si ninguna tiene.
+	WithLogRetention(ctx context.Context) ([]LogRetention, error)
+}
+
 // DomainTarget es el destino de un dominio de la app (tabla domains, de
 // ingress) o de una regla de ruta que apunta a ella (domain_routes).
 type DomainTarget struct {
@@ -149,6 +166,10 @@ type Cluster interface {
 	// ContainerStats es una muestra del consumo de un contenedor del nodo
 	// local (tarda cerca de 1 s). ErrSwarmNotFound si no está en este nodo.
 	ContainerStats(ctx context.Context, containerID string) (Stats, error)
+	// RemoveContainer borra un contenedor detenido del nodo local, y con él su
+	// log (sin force: uno que corre no se borra y es un error).
+	// ErrSwarmNotFound si no está en este nodo.
+	RemoveContainer(ctx context.Context, containerID string) error
 }
 
 // LogOptions elige las líneas de ServiceLogs: las últimas Tail (con Since,

@@ -16,6 +16,7 @@ muelle es un PaaS self-hosted y liviano. Despliega imágenes que ya construiste 
 - **Proyectos → stages → apps**, cada stage en su propia red.
 - **Variables y secretos** por stage y por app, cifrados y enmascarados en los logs.
 - **Deploys sin corte**, con log en vivo, historial y rollback. Si la versión nueva no pasa el healthcheck, la anterior sigue sirviendo.
+- **Logs de los servicios en vivo**, del deploy actual o de todos, con retención por app: los últimos N deploys, X días, o las dos.
 - **Dominios con HTTPS:** crea el registro DNS en Cloudflare y saca el certificado de Let's Encrypt, o, si lo activas, uno de Cloudflare Origin CA.
 - **Imágenes privadas** de cualquier registry (GHCR, Docker Hub…), con sus credenciales cifradas.
 - **Panel web** con varios usuarios, 2FA, IPs permitidas, auditoría y backup diario.

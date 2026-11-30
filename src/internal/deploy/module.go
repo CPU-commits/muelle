@@ -23,6 +23,7 @@ import (
 	"github.com/CPU-commits/muelle/src/internal/deploy/app/dto"
 	"github.com/CPU-commits/muelle/src/internal/deploy/app/usecases"
 	"github.com/CPU-commits/muelle/src/internal/deploy/domain/service"
+	depcron "github.com/CPU-commits/muelle/src/internal/deploy/infra/in/cron"
 	dephttp "github.com/CPU-commits/muelle/src/internal/deploy/infra/in/http"
 	depmcp "github.com/CPU-commits/muelle/src/internal/deploy/infra/in/mcp"
 	depsqlite "github.com/CPU-commits/muelle/src/internal/deploy/infra/out/repository/sqlite"
@@ -60,6 +61,7 @@ type Module struct {
 	initRegistry *InitRegistry
 	uc           dephttp.UseCases
 	tailLog      *usecases.TailLog // solo MCP (get_deploy)
+	purgeLogs    *usecases.PurgeAppLogs
 	log          *slog.Logger
 
 	deploys      *depsqlite.DeployRepository
@@ -146,6 +148,7 @@ func New(d Deps) *Module {
 		seed:         usecases.NewSeedInitRegistry(d.DB, settings, regs, d.Clock, d.Audit),
 		initRegistry: d.InitRegistry,
 		tailLog:      usecases.NewTailLog(ud),
+		purgeLogs:    usecases.NewPurgeAppLogs(apps, dk, d.Clock),
 		uc: dephttp.UseCases{
 			ListRegistries: usecases.NewListRegistries(regs),
 			CreateRegistry: usecases.NewCreateRegistry(d.DB, regs, d.Clock, d.Audit),
@@ -195,9 +198,11 @@ func (m *Module) SeedInitRegistry(ctx context.Context) error {
 	return m.seed.Execute(ctx, m.initRegistry)
 }
 
-// Jobs son las tareas periódicas. Fase 2: ninguna obligatoria (la retención de
-// los últimos 20 deploys por app se hace al cerrar cada deploy).
-func (m *Module) Jobs() []cron.Job { return nil }
+// Jobs son las tareas periódicas: "retención de logs", cada hora, que borra
+// los contenedores detenidos de las tareas viejas según la retención de logs
+// de cada app (contrato §2.9). La retención de los últimos 20 deploys por app
+// (su registro y su log de deploy) se hace al cerrar cada deploy.
+func (m *Module) Jobs() []cron.Job { return depcron.Jobs(m.purgeLogs.Execute, m.log) }
 
 // Run corre los workers de deploy hasta que ctx se cancela y vuelve cuando
 // todos terminaron (el contenedor lo espera antes de cerrar la base). Primero

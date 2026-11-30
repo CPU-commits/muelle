@@ -155,7 +155,8 @@ type UpdateApp struct{ d Deps }
 func NewUpdateApp(d Deps) *UpdateApp { return &UpdateApp{d} }
 
 // Execute aplica los campos presentes. Cambiar el spec o el compose actualiza
-// config_changed_at (cambios pendientes); cambiar solo el timeout, no.
+// config_changed_at (cambios pendientes); cambiar solo el timeout o la
+// retención de logs, no.
 // Un campo que no corresponde al tipo de la app da ErrKindMismatch.
 func (uc *UpdateApp) Execute(ctx context.Context, in dto.UpdateAppInput) (dto.AppOutput, error) {
 	var fields []string
@@ -181,6 +182,18 @@ func (uc *UpdateApp) Execute(ctx context.Context, in dto.UpdateAppInput) (dto.Ap
 			return dto.AppOutput{}, err
 		}
 		fields = append(fields, "deploy_timeout_s")
+	}
+	if in.LogRetentionDeploys != nil {
+		if err := entity.ValidateLogKeepDeploys(*in.LogRetentionDeploys); err != nil {
+			return dto.AppOutput{}, err
+		}
+		fields = append(fields, "log_retention_deploys")
+	}
+	if in.LogRetentionDays != nil {
+		if err := entity.ValidateLogKeepDays(*in.LogRetentionDays); err != nil {
+			return dto.AppOutput{}, err
+		}
+		fields = append(fields, "log_retention_days")
 	}
 
 	var app entity.App
@@ -214,6 +227,19 @@ func (uc *UpdateApp) Execute(ctx context.Context, in dto.UpdateAppInput) (dto.Ap
 		}
 		if in.DeployTimeoutS != nil {
 			if err := app.SetDeployTimeout(*in.DeployTimeoutS); err != nil {
+				return err
+			}
+		}
+		if in.LogRetentionDeploys != nil || in.LogRetentionDays != nil {
+			// El que falta queda como estaba.
+			deploys, days := app.LogKeepDeploys, app.LogKeepDays
+			if in.LogRetentionDeploys != nil {
+				deploys = *in.LogRetentionDeploys
+			}
+			if in.LogRetentionDays != nil {
+				days = *in.LogRetentionDays
+			}
+			if err := app.SetLogRetention(deploys, days); err != nil {
 				return err
 			}
 		}

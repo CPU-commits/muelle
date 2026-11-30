@@ -314,3 +314,31 @@ func TestRepositoriesJoinTheTransaction(t *testing.T) {
 		t.Fatalf("el rollback debe deshacer el proyecto: %v", err)
 	}
 }
+
+// Update guarda la retención de logs y Get y ListByStage la leen; una app
+// nueva empieza sin límite (0 y 0).
+func TestAppLogRetentionPersisted(t *testing.T) {
+	r := newRepos(t)
+	ctx := context.Background()
+	s := r.stage(t, r.project(t, "auditfy", "Auditfy"), "staging")
+	r.serviceApp(t, s, "api")
+
+	got, err := r.apps.Get(ctx, "auditfy", "staging", "api")
+	if err != nil || got.LogKeepDeploys != 0 || got.LogKeepDays != 0 {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	if err := got.SetLogRetention(4, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.apps.Update(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	again, err := r.apps.Get(ctx, "auditfy", "staging", "api")
+	if err != nil || again.LogKeepDeploys != 4 || again.LogKeepDays != 30 || !again.ConfigChangedAt.Equal(t0) {
+		t.Fatalf("again=%+v err=%v", again, err)
+	}
+	list, err := r.apps.ListByStage(ctx, s.ID)
+	if err != nil || len(list) != 1 || list[0].LogKeepDeploys != 4 || list[0].LogKeepDays != 30 {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+}

@@ -688,3 +688,76 @@ func TestAuditTrail(t *testing.T) {
 		t.Fatalf("got  %v\nwant %v", got, want)
 	}
 }
+
+// PATCH con la retención de logs (contrato §2.9): cada campo es opcional (el
+// que falta no cambia), no marca cambios pendientes, se valida y se audita
+// en fields como deploy_timeout_s.
+func TestUpdateAppLogRetention(t *testing.T) {
+	e := newEnv(t)
+	e.seedStage()
+	ctx := e.ctx()
+	api := e.createService("api", "x:1")
+	if api.LogRetentionDeploys != 0 || api.LogRetentionDays != 0 {
+		t.Fatalf("una app nueva no tiene límite: %+v", api)
+	}
+	key := dto.UpdateAppInput{Project: "auditfy", Stage: "staging", Slug: "api"}
+
+	e.clock.Advance(time.Minute)
+	in := key
+	in.LogRetentionDeploys, in.LogRetentionDays = ptr(3), ptr(7)
+	out, err := NewUpdateApp(e.d).Execute(ctx, in)
+	if err != nil || out.LogRetentionDeploys != 3 || out.LogRetentionDays != 7 ||
+		!out.ConfigChangedAt.Equal(api.ConfigChangedAt) || out.PendingChanges {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+	if got := e.auditDetails("app.update"); got != `{"fields":["log_retention_deploys","log_retention_days"]}` {
+		t.Errorf("app.update details = %s", got)
+	}
+
+	// Solo uno: el otro queda.
+	in = key
+	in.LogRetentionDays = ptr(0)
+	out, err = NewUpdateApp(e.d).Execute(ctx, in)
+	if err != nil || out.LogRetentionDeploys != 3 || out.LogRetentionDays != 0 {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+	if got := e.auditDetails("app.update"); got != `{"fields":["log_retention_days"]}` {
+		t.Errorf("app.update details = %s", got)
+	}
+
+	// Fuera de rango: 422 en su campo, sin cambios y sin auditar.
+	before := len(e.audit())
+	for _, c := range []struct {
+		deploys, days *int
+		field, msg    string
+	}{
+		{ptr(101), nil, "log_retention_deploys", "debe estar entre 0 y 100"},
+		{ptr(-1), ptr(5), "log_retention_deploys", "debe estar entre 0 y 100"},
+		{nil, ptr(366), "log_retention_days", "debe estar entre 0 y 365"},
+		{ptr(5), ptr(-1), "log_retention_days", "debe estar entre 0 y 365"},
+	} {
+		in = key
+		in.LogRetentionDeploys, in.LogRetentionDays = c.deploys, c.days
+		_, err = NewUpdateApp(e.d).Execute(ctx, in)
+		wantInvalidField(t, err, c.field, c.msg)
+	}
+	got, _ := NewGetApp(e.d).Execute(ctx, "auditfy", "staging", "api")
+	if got.LogRetentionDeploys != 3 || got.LogRetentionDays != 0 || len(e.audit()) != before {
+		t.Fatalf("un update inválido no debe aplicarse: %+v (auditoría %d → %d)", got, before, len(e.audit()))
+	}
+
+	// Una app desplegada sigue sin cambios pendientes.
+	if _, err := e.db.Conn(ctx).ExecContext(ctx, `UPDATE apps SET last_deployed_at = ? WHERE slug = 'api'`,
+		sqlitedb.Millis(e.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(time.Minute)
+	in = key
+	in.LogRetentionDeploys = ptr(10)
+	out, err = NewUpdateApp(e.d).Execute(ctx, in)
+	if err != nil || out.LogRetentionDeploys != 10 || out.PendingChanges {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

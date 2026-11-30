@@ -186,6 +186,10 @@ func (d *Docker) ContainerStats(ctx context.Context, containerID string) (servic
 	return service.Stats{CPUPercent: s.CPUPercent, MemoryBytes: s.MemoryBytes}, nil
 }
 
+func (d *Docker) RemoveContainer(ctx context.Context, containerID string) error {
+	return swarmErr(d.docker.RemoveContainer(ctx, containerID, false))
+}
+
 func swarmErr(err error) error {
 	if errors.Is(err, docker.ErrNotFound) {
 		return fmt.Errorf("%w: %w", service.ErrSwarmNotFound, err)

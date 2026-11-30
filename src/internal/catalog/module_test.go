@@ -434,3 +434,53 @@ func jsonOf(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+// La retención de logs (contrato §2.9) por HTTP: GET y la lista la devuelven
+// (0 y 0 en una app nueva), PATCH la cambia sin marcar cambios pendientes y
+// la valida (422 en su campo), y POST no la acepta (JSON estricto: 400).
+func TestAppLogRetentionAPI(t *testing.T) {
+	e := newEnv(t)
+	e.seedStage(t)
+	c := e.c
+	expect := func(w *httptest.ResponseRecorder, status int) { t.Helper(); httptestutil.Expect(t, w, status) }
+	ok := map[string]any{"image": "x", "port": 80}
+	expect(c.Do("POST", appsPath, map[string]any{"slug": "api", "kind": "service", "spec": ok}, s), http.StatusCreated)
+
+	w := c.Do("GET", appsPath+"/api", nil, s)
+	expect(w, http.StatusOK)
+	if app := httptestutil.Decode[map[string]any](t, w); app["log_retention_deploys"] != float64(0) || app["log_retention_days"] != float64(0) {
+		t.Fatalf("una app nueva no tiene límite: %v", app)
+	}
+
+	w = c.Do("PATCH", appsPath+"/api", map[string]any{"log_retention_deploys": 5, "log_retention_days": 14}, s)
+	expect(w, http.StatusOK)
+	if app := httptestutil.Decode[map[string]any](t, w); app["log_retention_deploys"] != float64(5) ||
+		app["log_retention_days"] != float64(14) || app["pending_changes"] != false || app["deploy_timeout_s"] != float64(300) {
+		t.Fatalf("app=%v", app)
+	}
+	w = c.Do("GET", appsPath, nil, s)
+	if list := httptestutil.Decode[[]map[string]any](t, w); len(list) != 1 ||
+		list[0]["log_retention_deploys"] != float64(5) || list[0]["log_retention_days"] != float64(14) {
+		t.Fatalf("list=%v", list)
+	}
+
+	for _, body := range []map[string]any{
+		{"log_retention_deploys": 101}, {"log_retention_deploys": -1},
+		{"log_retention_days": 366}, {"log_retention_days": -1},
+	} {
+		w = c.Do("PATCH", appsPath+"/api", body, s)
+		expect(w, http.StatusUnprocessableEntity)
+		if code := httptestutil.ErrorCode(t, w); code != "invalid" {
+			t.Fatalf("%v: code=%s", body, code)
+		}
+	}
+	w = c.Do("POST", appsPath, map[string]any{"slug": "web", "kind": "service", "spec": ok, "log_retention_deploys": 3}, s)
+	expect(w, http.StatusBadRequest)
+	if code := httptestutil.ErrorCode(t, w); code != "invalid_json" {
+		t.Fatalf("code=%s", code)
+	}
+	w = c.Do("GET", appsPath+"/api", nil, s)
+	if app := httptestutil.Decode[map[string]any](t, w); app["log_retention_deploys"] != float64(5) || app["log_retention_days"] != float64(14) {
+		t.Fatalf("un PATCH inválido no debe aplicarse: %v", app)
+	}
+}
