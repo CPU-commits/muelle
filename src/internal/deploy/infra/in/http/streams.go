@@ -138,7 +138,7 @@ func (h *Handler) appLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	in := dto.AppLogsRequest{
 		AppRef: appRef(r), Service: q.Get("service"),
-		Tail: optional(q, "tail"), Since: optional(q, "since"), Follow: optional(q, "follow"),
+		Tail: optional(q, "tail"), Since: optional(q, "since"), Follow: optional(q, "follow"), Deploy: optional(q, "deploy"),
 	}
 	logs, err := h.uc.AppLogs.Open(r.Context(), in)
 	if err != nil {

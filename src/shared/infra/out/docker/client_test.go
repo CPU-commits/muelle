@@ -262,7 +262,11 @@ func TestListTasksFiltersByServiceLabels(t *testing.T) {
 		"GET /tasks": func(w http.ResponseWriter, r *http.Request) {
 			apiJSON(w, []map[string]any{
 				{"ID": "t1", "ServiceID": "s1", "Slot": 1, "DesiredState": "running", "CreatedAt": "2026-10-12T10:00:00Z",
-					"Status": map[string]any{"State": "running", "ContainerStatus": map[string]any{"ContainerID": "c1"}}},
+					"Status": map[string]any{"State": "running", "ContainerStatus": map[string]any{"ContainerID": "c1"}},
+					// Las etiquetas del contenedor (muelle.deploy, …) van en el ContainerSpec de la tarea.
+					"Spec": map[string]any{"ContainerSpec": map[string]any{
+						"Image": "ghcr.io/x/api@sha256:abc", "Labels": map[string]string{"muelle.app": "api", "muelle.deploy": "7"},
+					}}},
 				{"ID": "t2", "ServiceID": "s2", "Slot": 1, "DesiredState": "running", "CreatedAt": "2026-10-12T11:00:00Z",
 					"Status": map[string]any{"State": "failed", "Err": "task: non-zero exit (1)"}},
 				// Una tarea de otro servicio que el daemon no debió devolver no pasa.
@@ -284,6 +288,12 @@ func TestListTasksFiltersByServiceLabels(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].ID != "t2" || got[0].Err != "task: non-zero exit (1)" || got[1].ContainerID != "c1" {
 		t.Fatalf("tareas (de la más nueva a la más vieja): %+v", got)
+	}
+	if l := got[1].Labels; len(l) != 2 || l["muelle.deploy"] != "7" || l["muelle.app"] != "api" || got[1].Image != "ghcr.io/x/api@sha256:abc" {
+		t.Fatalf("las etiquetas del contenedor: %+v", got[1])
+	}
+	if got[0].Labels != nil { // sin ContainerSpec
+		t.Fatalf("una tarea sin ContainerSpec: %+v", got[0].Labels)
 	}
 
 	// Sin servicios con esas etiquetas no hay tareas, y no se lista todo.

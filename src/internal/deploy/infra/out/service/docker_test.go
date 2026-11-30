@@ -153,6 +153,43 @@ func TestDockerClusterServiceTasksAndLogs(t *testing.T) {
 	}
 }
 
+// El DeployID de una tarea es la etiqueta muelle.deploy de su contenedor, un
+// entero positivo; 0 si no la tiene o no es válida.
+func TestDockerClusterTaskDeployID(t *testing.T) {
+	f := dockertest.New()
+	d := NewDocker(f)
+	at := time.Date(2026, 10, 10, 14, 0, 0, 0, time.UTC)
+	cases := []struct {
+		id     string
+		labels map[string]string
+		want   int64
+	}{
+		{"t-ok", naming.Labels("p", "s", "api", 42), 42},
+		{"t-none", nil, 0},
+		{"t-other", map[string]string{"x": "y"}, 0},
+		{"t-text", map[string]string{naming.LabelDeploy: "abc"}, 0},
+		{"t-zero", map[string]string{naming.LabelDeploy: "0"}, 0},
+		{"t-neg", map[string]string{naming.LabelDeploy: "-3"}, 0},
+		{"t-plus", map[string]string{naming.LabelDeploy: "+5"}, 0},
+		{"t-empty", map[string]string{naming.LabelDeploy: ""}, 0},
+	}
+	var tasks []docker.Task
+	for i, c := range cases {
+		tasks = append(tasks, docker.Task{ID: c.id, Slot: 1, State: docker.TaskRunning, Labels: c.labels, CreatedAt: at.Add(time.Duration(i) * time.Second)})
+	}
+	f.PutService(docker.Service{Name: "p_s_api_api"}, tasks...)
+	got, err := d.Tasks(context.Background(), "p_s_api_api")
+	if err != nil || len(got) != len(cases) {
+		t.Fatalf("Tasks: %+v, %v", got, err)
+	}
+	for _, c := range cases {
+		i := slices.IndexFunc(got, func(t service.SwarmTask) bool { return t.ID == c.id })
+		if i < 0 || got[i].DeployID != c.want {
+			t.Errorf("%s (%v): %+v, esperaba DeployID %d", c.id, c.labels, got, c.want)
+		}
+	}
+}
+
 // LocalNodeID es el id del nodo en el Swarm; sin Swarm, Docker no está
 // disponible para muelle (503).
 func TestDockerClusterLocalNodeID(t *testing.T) {
