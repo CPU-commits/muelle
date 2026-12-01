@@ -53,4 +53,63 @@ describe('DomainRoutes', () => {
 			.toBeVisible()
 		expect(mocks.replaceDomainRoutes).not.toHaveBeenCalled()
 	})
+
+	it('separa el destino por defecto, las reglas a otras apps (con su link) y las de esta app', async () => {
+		mocks.listDomainRoutes.mockResolvedValue([
+			{ pathPrefix: '/connections', app: 'extractor', service: 'extractor', port: 8080 },
+			{ pathPrefix: '/metrics', app: 'api', service: 'api', port: 9100 },
+		])
+		const screen = await render(DomainRoutesHarness, {
+			props: { ...APP, hostname: HOST, target: 'api:3000' },
+		})
+		const list = screen.getByRole('list', {
+			name: m.ingress_routes_list_label({ hostname: HOST }),
+		})
+
+		await expect.element(list).toHaveTextContent(m.ingress_routes_default())
+		await expect.element(list).toHaveTextContent('api:3000')
+
+		const others = screen.getByRole('list', { name: m.ingress_routes_other_apps() })
+		await expect.element(others).toHaveTextContent('/connections')
+		await expect.element(others).toHaveTextContent('extractor:8080')
+		await expect
+			.element(others.getByRole('link', { name: 'extractor' }))
+			.toHaveAttribute('href', '/projects/auditfy/stages/staging/apps/extractor/domains')
+
+		const same = screen.getByRole('list', { name: m.ingress_routes_same_app() })
+		await expect.element(same).toHaveTextContent('/metrics')
+		await expect.element(same).toHaveTextContent('api:9100')
+		await expect.element(same.getByRole('link')).not.toBeInTheDocument()
+
+		// Editar sigue igual.
+		await expect
+			.element(screen.getByRole('button', { name: m.ingress_routes_edit() }))
+			.toBeVisible()
+	})
+
+	it('sin reglas a esta app no hay título "En esta app", y sin reglas no hay lista', async () => {
+		const screen = await render(DomainRoutesHarness, {
+			props: { ...APP, hostname: HOST, target: 'api:3000' },
+		})
+
+		await expect
+			.element(screen.getByRole('heading', { name: m.ingress_routes_other_apps() }))
+			.toBeVisible()
+		await expect
+			.element(screen.getByRole('heading', { name: m.ingress_routes_same_app() }))
+			.not.toBeInTheDocument()
+	})
+
+	it('sin reglas, sigue diciendo a dónde va todo, sin el destino por defecto aparte', async () => {
+		mocks.listDomainRoutes.mockResolvedValue([])
+		const screen = await render(DomainRoutesHarness, {
+			props: { ...APP, hostname: HOST, target: 'api:3000' },
+		})
+
+		await expect
+			.element(screen.getByText(m.ingress_routes_empty({ target: 'api:3000' })))
+			.toBeVisible()
+		await expect.element(screen.getByRole('list')).not.toBeInTheDocument()
+		await expect.element(screen.getByText(m.ingress_routes_default())).not.toBeInTheDocument()
+	})
 })

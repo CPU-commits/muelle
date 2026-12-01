@@ -1,5 +1,6 @@
 import type { AppDomain, DomainChanges, NewDomain } from '../entities/appDomain'
 import type { DomainRoute } from '../entities/domainRoute'
+import type { IncomingRoute } from '../entities/incomingRoute'
 import type { AppRef } from '../value-objects/appRef'
 import type { Hostname } from '../value-objects/hostname'
 
@@ -22,6 +23,8 @@ export interface DomainRepository {
 		hostname: Hostname,
 		routes: readonly DomainRoute[],
 	): Promise<readonly DomainRoute[]>
+	/** Las reglas de dominios de otras apps cuyo destino es esta (`[]` sin ninguna). */
+	incomingRoutes(app: AppRef, signal?: AbortSignal): Promise<readonly IncomingRoute[]>
 }
 
 export interface IngressDeps {

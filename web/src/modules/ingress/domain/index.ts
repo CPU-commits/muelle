@@ -33,6 +33,7 @@ export type {
 	RouteField,
 	RouteProblem,
 	RouteProblemKind,
+	RoutesByApp,
 } from './entities/domainRoute'
 export {
 	draftOf,
@@ -42,8 +43,11 @@ export {
 	ROUTE_FIELDS,
 	routeDraftProblems,
 	routeFieldKey,
+	routesByApp,
 	sortRoutes,
 } from './entities/domainRoute'
+export type { IncomingRoute } from './entities/incomingRoute'
+export { incomingAddress, sortIncomingRoutes } from './entities/incomingRoute'
 export type { OriginCaState } from './entities/originCa'
 export {
 	DomainNotFound,
@@ -81,6 +85,8 @@ export type { ListDomainRoutes } from './use-cases/listDomainRoutes'
 export { makeListDomainRoutes } from './use-cases/listDomainRoutes'
 export type { ReplaceDomainRoutes, ReplaceDomainRoutesInput } from './use-cases/replaceDomainRoutes'
 export { makeReplaceDomainRoutes } from './use-cases/replaceDomainRoutes'
+export type { ListIncomingRoutes } from './use-cases/listIncomingRoutes'
+export { makeListIncomingRoutes } from './use-cases/listIncomingRoutes'
 export type { ListDomains } from './use-cases/listDomains'
 export { makeListDomains } from './use-cases/listDomains'
 export type { DomainRef, RemoveDomain } from './use-cases/removeDomain'

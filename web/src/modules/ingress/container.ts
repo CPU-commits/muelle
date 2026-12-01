@@ -7,6 +7,7 @@ import {
 	makeGetProxyStatus,
 	makeListDomainRoutes,
 	makeListDomains,
+	makeListIncomingRoutes,
 	makeReplaceDomainRoutes,
 	makeRemoveDomain,
 	makeRetryDomain,
@@ -27,4 +28,5 @@ export const ingressUseCases = {
 	getProxyStatus: makeGetProxyStatus(deps),
 	listDomainRoutes: makeListDomainRoutes(deps),
 	replaceDomainRoutes: makeReplaceDomainRoutes(deps),
+	listIncomingRoutes: makeListIncomingRoutes(deps),
 }

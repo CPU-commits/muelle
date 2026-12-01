@@ -1,6 +1,7 @@
 import type { AppDomain, DomainChanges, NewDomain } from '../../entities/appDomain'
 import { domainState } from '../../entities/appDomain'
 import type { DomainRoute } from '../../entities/domainRoute'
+import type { IncomingRoute } from '../../entities/incomingRoute'
 import { DomainNotFound, HostnameTaken, NothingToAdopt } from '../../errors/ingressErrors'
 import type { AppRef } from '../../value-objects/appRef'
 import type { Hostname } from '../../value-objects/hostname'
@@ -12,6 +13,8 @@ export class InMemoryDomainRepository implements DomainRepository {
 	domains: AppDomain[] = []
 	/** Las reglas de ruta de cada dominio, por hostname. */
 	readonly storedRoutes = new Map<string, readonly DomainRoute[]>()
+	/** Las rutas entrantes que devuelve, para cualquier app. */
+	incoming: IncomingRoute[] = []
 	readonly calls: string[] = []
 
 	async list(): Promise<readonly AppDomain[]> {
@@ -90,6 +93,11 @@ export class InMemoryDomainRepository implements DomainRepository {
 		this.#find(hostname)
 		this.storedRoutes.set(hostname, routes)
 		return routes
+	}
+
+	async incomingRoutes(app: AppRef): Promise<readonly IncomingRoute[]> {
+		this.calls.push(`incomingRoutes ${app.app}`)
+		return this.incoming
 	}
 
 	#find(hostname: Hostname): AppDomain {

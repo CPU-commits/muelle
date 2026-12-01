@@ -155,6 +155,7 @@ Encrypt. Lo emite y lo renueva muelle, en segundo plano.
 | `POST {app}/domains/{hostname}/retry` | — (vacío o `{}`; otra cosa es `400 invalid_json`)                 | `200 dominio`                 |
 | `GET {app}/domains/{hostname}/routes` | —                                                                 | `200 {routes: [regla]}`       |
 | `PUT {app}/domains/{hostname}/routes` | `{routes: [regla]}`: reemplaza todas (`[]` las borra)             | `200 {routes: [regla]}`       |
+| `GET {app}/incoming-routes`           | —                                                                 | `200 {routes: [entrante]}`    |
 
 - **Crear**: el panel normaliza el hostname (minúsculas, sin punto final) y lo valida
   antes. En una app de formulario, `target_service` tiene que ser el slug de la app (en una
@@ -190,6 +191,22 @@ Encrypt. Lo emite y lo renueva muelle, en segundo plano.
   traduce los campos del `422` (`routes[i].path_prefix|target_service|target_port`) a los
   suyos (`routes[i].prefix|service|port`). Una app que es destino de una regla no se borra
   (`409 not_empty`).
+  En la tarjeta del dominio, "Rutas" muestra primero "Por defecto: `/` → destino del
+  dominio" y después las reglas en dos grupos, cada uno con su título solo si tiene alguna:
+  "Derivadas a otras apps" (el nombre de la app destino es un link a sus Dominios) y "En
+  esta app" (otro servicio o puerto de la misma). Sin reglas, sigue "Sin rutas: todo va a
+  {destino}".
+- **Rutas entrantes** (contrato §3.2, solo con sesión: un token recibe
+  `403 token_not_allowed`): las reglas de los dominios de **otras** apps del stage cuyo
+  destino es esta app. Cada `entrante` es una `regla` con el `hostname` del dominio, y su
+  `app` es el slug de la app **dueña del dominio** (no la destino); van por hostname y
+  después por prefijo; `[]` si no hay ninguna; una app que no existe es `404 not_found`.
+  Dominios las muestra debajo de la lista (también sin dominios propios), de solo lectura:
+  `api.aumi.cl/webhooks → extractor:8080`, "Configurada en backend" y "Editar en backend"
+  (sus Dominios). Sin reglas o mientras carga no se muestra; cualquier error (también un
+  `404 no_route`, que como en todo el panel es `UnexpectedError`) queda en la sección, con
+  Reintentar, sin tapar la pantalla. Guardar las reglas de un dominio o borrarlo
+  marca viejas las rutas entrantes de todas las apps (`ingressKeys.allIncomingRoutes`).
 
 ## `GET /proxy` → 200 (solo con sesión)
 
@@ -319,6 +336,11 @@ con Proxied prendido en Cloudflare: Adoptar lo copia) y `{app}.{stage}.otro-domi
     - Con `cf-caido`: Cloudflare no responde al borrarlo (`502`, no se borra).
     - Con `caddy-rechaza`: Caddy no acepta la configuración y `GET /proxy` dice
       `out_of_sync`.
+- Las reglas de ruta empiezan vacías en los tests; en el navegador, `api-staging.tudominio.cl`
+  de auditfy/staging/api trae `/metrics → api:9100` (En esta app) y `/nats → nats:8222`
+  (Derivadas a otras apps; nats la ve en "Rutas entrantes"). `GET {app}/incoming-routes` se
+  calcula con los dominios y las reglas de las otras apps del stage (siembra sus dominios
+  primero).
 - En una app de formulario (según el catálogo del mock, aunque nunca se haya desplegado),
   el destino tiene que ser el servicio de la app: otro es `422 target_service`. En una
   compose no se verifica al guardar.

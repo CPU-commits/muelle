@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { m } from '@/shared/ui/i18n/paraglide/messages'
-	import { Banner, Button, Icon, Input, Mono, srOnly } from '@/shared/ui'
-	import type { RouteField } from '../../../domain'
+	import { Banner, Button, Icon, Input, Mono, srOnly, TextLink } from '@/shared/ui'
+	import type { DomainRoute, RouteField } from '../../../domain'
 	import { routeFieldLabel } from '../../components/labels/routeLabels'
 	import {
 		type DomainRoutesProps,
@@ -12,7 +12,10 @@
 		appField,
 		arrow,
 		fieldError,
+		defaultLabel,
 		form,
+		group,
+		groupHeading,
 		header,
 		heading,
 		loadError,
@@ -168,16 +171,42 @@
 	{:else if vm.list.length === 0}
 		<p class={muted}>{m.ingress_routes_empty({ target: vm.target })}</p>
 	{:else}
+		<!-- Lo que no coincide con ninguna regla va al destino del dominio; las reglas, según
+		     su app: las que derivan a otra (con un link a sus Dominios) y las que van a otro
+		     servicio de esta. Un grupo vacío no lleva título. -->
 		<ul class={routeList} aria-label={m.ingress_routes_list_label({ hostname: vm.hostname })}>
-			{#each vm.list as route (route.pathPrefix)}
-				<li class={routeItem}>
-					<Mono tone="primary">{route.pathPrefix}</Mono>
-					<span aria-hidden="true">→</span><span class={srOnly}
-						>{m.ingress_points_to()}</span
-					>
-					<Mono tone="secondary">{route.app} / {route.service}:{route.port}</Mono>
-				</li>
-			{/each}
+			<li class={routeItem}>
+				<span class={defaultLabel}>{m.ingress_routes_default()}</span>
+				<Mono tone="primary">/</Mono>
+				{@render pointsTo()}
+				<Mono tone="secondary">{vm.target}</Mono>
+			</li>
+			{@render routeGroup(m.ingress_routes_other_apps(), 'other', vm.groups.otherApps, true)}
+			{@render routeGroup(m.ingress_routes_same_app(), 'same', vm.groups.sameApp, false)}
 		</ul>
 	{/if}
 </section>
+
+{#snippet pointsTo()}
+	<span aria-hidden="true">→</span><span class={srOnly}>{m.ingress_points_to()}</span>
+{/snippet}
+
+{#snippet routeGroup(title: string, key: string, routes: readonly DomainRoute[], linked: boolean)}
+	{#if routes.length > 0}
+		<li class={group}>
+			<h4 id={`${id}-${key}`} class={groupHeading}>{title}</h4>
+			<ul class={routeList} aria-labelledby={`${id}-${key}`}>
+				{#each routes as route (route.pathPrefix)}
+					<li class={routeItem}>
+						<Mono tone="primary">{route.pathPrefix}</Mono>
+						{@render pointsTo()}
+						{#if linked}
+							<TextLink href={vm.appDomainsHref(route.app)}>{route.app}</TextLink>
+						{/if}
+						<Mono tone="secondary">{route.service}:{route.port}</Mono>
+					</li>
+				{/each}
+			</ul>
+		</li>
+	{/if}
+{/snippet}

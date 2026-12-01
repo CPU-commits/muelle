@@ -10,13 +10,23 @@ import {
 	proxyDtoSchema,
 	type UpdateDomainPayload,
 } from '../dtos/domainDto'
-import { type ReplaceRoutesPayload, type RouteListDto, routeListDtoSchema } from '../dtos/routeDto'
+import {
+	type IncomingRouteListDto,
+	incomingRouteListDtoSchema,
+	type ReplaceRoutesPayload,
+	type RouteListDto,
+	routeListDtoSchema,
+} from '../dtos/routeDto'
 
-function domainsPath(app: AppRef): string {
+function appPath(app: AppRef): string {
 	const p = encodeURIComponent(app.project)
 	const s = encodeURIComponent(app.stage)
 	const a = encodeURIComponent(app.app)
-	return `/projects/${p}/stages/${s}/apps/${a}/domains`
+	return `/projects/${p}/stages/${s}/apps/${a}`
+}
+
+function domainsPath(app: AppRef): string {
+	return `${appPath(app)}/domains`
 }
 
 function domainPath(app: AppRef, hostname: string): string {
@@ -71,6 +81,15 @@ export const domainHttpDataSource = {
 	): Promise<RouteListDto> {
 		const payload = await http.put<unknown>(`${domainPath(app, hostname)}/routes`, { body })
 		return parseOrThrow(routeListDtoSchema, payload, 'ingress.replaceRoutes')
+	},
+
+	/** `GET {app}/incoming-routes`: las reglas de otras apps que van a esta (solo con sesión). */
+	async incomingRoutes(app: AppRef, signal?: AbortSignal): Promise<IncomingRouteListDto> {
+		const payload = await http.get<unknown>(
+			`${appPath(app)}/incoming-routes`,
+			signal ? { signal } : {},
+		)
+		return parseOrThrow(incomingRouteListDtoSchema, payload, 'ingress.incomingRoutes')
 	},
 
 	/** `GET /proxy`: el estado de muelle-caddy (solo con sesión). */

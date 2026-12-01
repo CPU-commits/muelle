@@ -41,7 +41,11 @@ import { loadPersisted, savePersisted } from './persist'
 //   el actual todavía sirve (`active` con el aviso). El panel sigue las mismas reglas con su
 //   dominio (`panel_certificate` de `GET /proxy`), con su mensaje sin Reintentar.
 // - las reglas de ruta de un dominio (`GET|PUT …/domains/{hostname}/routes`) se guardan por
-//   hostname, sin siembra; borrar el dominio las borra.
+//   hostname; borrar el dominio las borra. Los tests (`reset()`) arrancan sin ninguna; en el
+//   navegador (`pnpm dev:mock`), `api-staging.tudominio.cl` de auditfy/staging/api trae
+//   `DEMO_ROUTES`: una a otra app del stage (nats, que la ve en "Rutas entrantes") y una a la
+//   misma app. Las rutas entrantes de una app (`GET {app}/incoming-routes`) se calculan con
+//   los dominios y las reglas de las otras apps del stage.
 // Como los deploys, un `pending` con `activeAt` se resuelve solo con la hora.
 
 export const MOCK_ZONE = 'tudominio.cl'
@@ -142,7 +146,18 @@ function seed(overrides: Partial<IngressState> = {}): IngressState {
 	}
 }
 
-let state: IngressState = loadPersisted<IngressState>(STORAGE_KEY) ?? seed()
+/**
+ * Las reglas del primer estado del navegador, para ver "Rutas" y "Rutas entrantes" sin
+ * cargarlas a mano (el caso de un dominio que deriva a otra app). Los tests no las tienen.
+ */
+export const DEMO_ROUTES: Record<string, MockRoute[]> = {
+	'api-staging.tudominio.cl': [
+		{ path_prefix: '/metrics', app: 'api', target_service: 'api', target_port: 9100 },
+		{ path_prefix: '/nats', app: 'nats', target_service: 'nats', target_port: 8222 },
+	],
+}
+
+let state: IngressState = loadPersisted<IngressState>(STORAGE_KEY) ?? seed({ routes: DEMO_ROUTES })
 
 function commit(): void {
 	savePersisted(STORAGE_KEY, state)
@@ -569,6 +584,39 @@ export const ingressDb = {
 		}
 		commit()
 		return this.routes(hostname)
+	},
+
+	/**
+	 * Las rutas entrantes de la app (contrato §3.2): las reglas de los dominios de las OTRAS
+	 * apps del stage cuyo destino es esta, con el hostname y la app dueña, por hostname y
+	 * prefijo. Las de sus propios dominios no cuentan. La siembra repite
+	 * `webhooks-{stage}.tudominio.cl` en cada app del stage (y las reglas van por hostname):
+	 * cada hostname cuenta una vez, con la primera app que lo tuvo.
+	 */
+	incomingRoutes(project: string, stage: string, app: string) {
+		const prefix = `${project}/${stage}/`
+		const own = appKey(project, stage, app)
+		const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+		const owners = new Map<string, string>()
+		for (const domain of state.domains) {
+			if (domain.app.startsWith(prefix) && !owners.has(domain.hostname)) {
+				owners.set(domain.hostname, domain.app)
+			}
+		}
+		return [...owners]
+			.filter(([, owner]) => owner !== own)
+			.flatMap(([hostname, owner]) =>
+				this.routes(hostname)
+					.filter((route) => route.app === app)
+					.map((route) => ({
+						...route,
+						hostname,
+						app: owner.slice(prefix.length),
+					})),
+			)
+			.sort(
+				(a, b) => compare(a.hostname, b.hostname) || compare(a.path_prefix, b.path_prefix),
+			)
 	},
 
 	/**

@@ -4,6 +4,7 @@ export {
 	changeTargetMutation,
 	domainRoutesQuery,
 	domainsQuery,
+	incomingRoutesQuery,
 	ingressKeys,
 	PENDING_REFRESH_MS,
 	PROXY_SETTLING_REFRESH_MS,

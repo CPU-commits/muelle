@@ -59,6 +59,8 @@ No construye imágenes, no publica puertos TCP y no respalda tus bases de datos.
 
 Si coinciden varias reglas, gana el prefijo más largo. Las reglas se editan en el panel (Dominios → Rutas) o con `PUT …/domains/{hostname}/routes`. Una app que es destino de una regla no se puede borrar.
 
+En el panel, la tarjeta del dominio separa el destino por defecto (`/ → backend:3000`) de las reglas que derivan a otras apps, cada una con un link a su app. La app destino ve esas reglas en Dominios → **Rutas entrantes**, de solo lectura, con la app donde se configuraron y un link para editarlas ahí (`GET …/apps/{a}/incoming-routes`, solo con sesión).
+
 **Seguridad.** muelle tiene `docker.sock`, que equivale a ser root en el host, así que:
 - los secretos van cifrados con AES-256-GCM, y la clave maestra vive solo en un secreto de Swarm;
 - las contraseñas van con Argon2id, con bloqueos progresivos y 2FA opcional (o exigido);
