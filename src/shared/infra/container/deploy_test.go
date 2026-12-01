@@ -352,8 +352,9 @@ func TestContractDeployScopes(t *testing.T) {
 }
 
 // GET …/logs con deploy (contrato §2.9): otro valor que current es 422 en
-// el campo deploy; current trae solo las líneas del deploy actual, también la
-// del deploy anterior escrita después de que arrancó el nuevo.
+// el campo deploy; current trae solo las líneas de la versión actual (el hash
+// del spec de la tarea que corre), no la de la versión anterior escrita
+// después de que arrancó la nueva.
 func TestContractAppLogsDeploy(t *testing.T) {
 	e := newDeployEnv(t)
 	e.seedWeb()
@@ -362,10 +363,8 @@ func TestContractAppLogsDeploy(t *testing.T) {
 	e.f.PutStackService("p_staging_web", docker.Service{
 		Name: "p_staging_web_web", Labels: naming.Labels("p", "staging", "web", 2), Replicas: &one,
 	},
-		docker.Task{ID: "t1oldoldoldo", Slot: 1, State: docker.TaskShutdown, DesiredState: docker.TaskShutdown, CreatedAt: at,
-			Labels: naming.Labels("p", "staging", "web", 1)},
-		docker.Task{ID: "t2newnewnewn", Slot: 1, State: docker.TaskRunning, DesiredState: docker.TaskRunning, CreatedAt: at.Add(time.Hour),
-			Labels: naming.Labels("p", "staging", "web", 2)})
+		docker.Task{ID: "t1oldoldoldo", Slot: 1, State: docker.TaskShutdown, DesiredState: docker.TaskShutdown, CreatedAt: at, SpecHash: "spec-1"},
+		docker.Task{ID: "t2newnewnewn", Slot: 1, State: docker.TaskRunning, DesiredState: docker.TaskRunning, CreatedAt: at.Add(time.Hour), SpecHash: "spec-2"})
 	e.f.AppendServiceLogs("p_staging_web_web",
 		docker.LogLine{Time: at.Add(time.Minute), Stream: docker.StreamStdout, TaskID: "t1oldoldoldo", Text: "del deploy 1"},
 		docker.LogLine{Time: at.Add(time.Hour + time.Second), Stream: docker.StreamStdout, TaskID: "t2newnewnewn", Text: "del deploy 2"},

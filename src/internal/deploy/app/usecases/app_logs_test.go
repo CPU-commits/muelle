@@ -236,7 +236,7 @@ func TestAppLogsQuery(t *testing.T) {
 		{logsReq("api", "since", since, "tail", "abc"), service.LogOptions{Tail: 5000, Since: sinceT}},
 		{logsReq("api", "since", since, "tail", "99999", "follow", "1"), service.LogOptions{Tail: 5000, Since: sinceT, Follow: true}},
 		{logsReq("api", "since", "2026-10-10T11:31:40.118-03:00"), service.LogOptions{Tail: 5000, Since: sinceT}},
-		// Sin la etiqueta muelle.deploy en las tareas, current no filtra.
+		// Sin versión en las tareas, current no filtra.
 		{logsReq("api", "deploy", ""), service.LogOptions{Tail: 200}},
 		{logsReq("api", "deploy", "current", "tail", "10"), service.LogOptions{Tail: 10}},
 	} {
@@ -471,15 +471,16 @@ func TestAppLogsFollowEnd(t *testing.T) {
 var deploy4At = t0.Add(10 * time.Minute)
 
 // putDeploys deja el servicio api con la tarea del deploy 3 ya apagada y la
-// del deploy 4 corriendo (las dos en el slot 1), y líneas de las dos: la
-// vieja escribe una después de que arrancó la nueva (mientras se apaga).
+// del deploy 4 corriendo (las dos en el slot 1, cada una con el hash de su
+// spec, como las da Docker), y líneas de las dos: la vieja escribe una
+// después de que arrancó la nueva (mientras se apaga).
 func (f *logsFixture) putDeploys() {
 	one := uint64(1)
 	f.docker.PutStackService(naming.Stack("auditfy", "staging", "api"), docker.Service{
 		Name: apiService, Labels: naming.Labels("auditfy", "staging", "api", 4), Replicas: &one,
 	},
-		docker.Task{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, Labels: naming.Labels("auditfy", "staging", "api", 3)},
-		docker.Task{ID: "t4newnewnewn", Slot: 1, State: "running", DesiredState: "running", CreatedAt: deploy4At, Labels: naming.Labels("auditfy", "staging", "api", 4)})
+		docker.Task{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, SpecHash: "spec-3"},
+		docker.Task{ID: "t4newnewnewn", Slot: 1, State: "running", DesiredState: "running", CreatedAt: deploy4At, SpecHash: "spec-4"})
 	f.docker.AppendServiceLogs(apiService,
 		docker.LogLine{Time: t0.Add(time.Minute), Stream: "stdout", TaskID: "t3oldoldoldo", Text: "vieja"},
 		docker.LogLine{Time: deploy4At.Add(time.Second), Stream: "stdout", TaskID: "t4newnewnewn", Text: "nueva 1"},
@@ -532,8 +533,8 @@ func sameOptions(a, b service.LogOptions) bool {
 	return a.Tail == b.Tail && a.Follow == b.Follow && a.Since.Equal(b.Since)
 }
 
-// deploy=current trae solo las líneas de las tareas del deploy actual (el
-// más nuevo que Swarm quiere corriendo), con los mismos nombres de tarea.
+// deploy=current trae solo las líneas de las tareas de la versión actual (la
+// de las que Swarm quiere corriendo), con los mismos nombres de tarea.
 // Sin since, desde que se creó su primera tarea y con el tail pedido; con
 // since, el más tardío de los dos (y tail 5000).
 func TestAppLogsDeployCurrent(t *testing.T) {
@@ -559,6 +560,21 @@ func TestAppLogsDeployCurrent(t *testing.T) {
 		if !sameOptions(opts, c.opts) {
 			t.Errorf("%+v: %+v, esperaba %+v", c.in, opts, c.opts)
 		}
+	}
+
+	// Un deploy que no cambió nada (el servicio lleva otro muelle.deploy, sin
+	// tareas nuevas) no cambia lo que sale.
+	tasks, err := f.docker.ListTasks(context.Background(), docker.TaskFilter{Service: apiService})
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := uint64(1)
+	f.docker.PutStackService(naming.Stack("auditfy", "staging", "api"), docker.Service{
+		Name: apiService, Labels: naming.Labels("auditfy", "staging", "api", 5), Replicas: &one,
+	}, tasks...)
+	lines, opts := f.openAll(t, logsReq("api", "deploy", "current"))
+	if want := []string{"api.1 nueva 1", "api.1 nueva 2"}; !slices.Equal(lines, want) || !sameOptions(opts, service.LogOptions{Tail: 200, Since: deploy4At}) {
+		t.Fatalf("después del deploy sin cambios: %q %+v", lines, opts)
 	}
 }
 
@@ -587,9 +603,9 @@ func TestAppLogsWithoutDeployKeepsAll(t *testing.T) {
 	}
 }
 
-// Con follow, un deploy nuevo durante el stream sigue saliendo (su deploy es
-// más nuevo que el actual); una tarea que no está, una del deploy anterior y
-// un pedazo sin su línea no salen. Se vuelven a leer las tareas una sola vez
+// Con follow, un deploy nuevo durante el stream sigue saliendo (sus tareas
+// aparecen después de abrir); una tarea que no está, una de la versión
+// anterior y un pedazo sin su línea no salen. Se vuelven a leer las tareas una sola vez
 // por id desconocido, como para su nombre.
 func TestAppLogsDeployCurrentFollow(t *testing.T) {
 	f := newLogsFixture(t)
@@ -607,9 +623,9 @@ func TestAppLogsDeployCurrentFollow(t *testing.T) {
 	before := f.listTasksCalls()
 	at := deploy4At.Add(time.Hour)
 	f.docker.SetTasks(apiService,
-		docker.Task{ID: "t5fivefivefi", Slot: 1, State: "running", DesiredState: "running", CreatedAt: at, Labels: naming.Labels("auditfy", "staging", "api", 5)},
-		docker.Task{ID: "t4newnewnewn", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: deploy4At, Labels: naming.Labels("auditfy", "staging", "api", 4)},
-		docker.Task{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, Labels: naming.Labels("auditfy", "staging", "api", 3)})
+		docker.Task{ID: "t5fivefivefi", Slot: 1, State: "running", DesiredState: "running", CreatedAt: at, SpecHash: "spec-5"},
+		docker.Task{ID: "t4newnewnewn", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: deploy4At, SpecHash: "spec-4"},
+		docker.Task{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, SpecHash: "spec-3"})
 	f.docker.AppendServiceLogs(apiService, docker.LogLine{Time: at.Add(time.Second), Stream: "stdout", TaskID: "t5fivefivefi", Text: "deploy 5"})
 	if l := nextLine(t, s); l.Line != "deploy 5" || *l.Task != "api.1" {
 		t.Fatalf("la tarea del deploy nuevo: %+v", l)
@@ -656,48 +672,50 @@ func TestAppLogsDeployCurrentPieces(t *testing.T) {
 	}
 }
 
-// El deploy actual es el más nuevo de las tareas que Swarm quiere corriendo;
-// si ninguna tiene la etiqueta, el más nuevo de todas; sin etiquetas en
-// ninguna, deploy=current no filtra.
+// Las versiones actuales son las de las tareas que Swarm quiere corriendo, y
+// el log empieza en la primera tarea de esas versiones. Los reinicios de la
+// versión actual salen todos; después de un rollback sale la versión a la
+// que se volvió (también su tarea de antes del deploy que falló) y no la que
+// falló. Sin tareas que Swarm quiere corriendo, o sin versiones, no filtra.
 func TestAppLogsDeployCurrentChoice(t *testing.T) {
-	labels := func(id int64) map[string]string { return naming.Labels("auditfy", "staging", "api", id) }
 	one := uint64(1)
+	type tl struct{ task, text string }
 	for _, c := range []struct {
 		name  string
 		tasks []docker.Task
+		logs  []tl
 		lines []string
 		opts  service.LogOptions
 	}{
-		{"nada corriendo: el más nuevo", []docker.Task{
-			{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, Labels: labels(3)},
-			{ID: "t4newnewnewn", Slot: 1, State: "failed", DesiredState: "shutdown", CreatedAt: deploy4At, Labels: labels(4)},
-		}, []string{"api.1 nueva"}, service.LogOptions{Tail: 200, Since: deploy4At}},
-		{"corre el 3 y el 4 falló: desde el 3", []docker.Task{
-			{ID: "t3oldoldoldo", Slot: 1, State: "running", DesiredState: "running", CreatedAt: t0, Labels: labels(3)},
-			{ID: "t4newnewnewn", Slot: 1, State: "failed", DesiredState: "shutdown", CreatedAt: deploy4At, Labels: labels(4)},
-			{ID: "t0nolabelsxx", Slot: 2, State: "running", DesiredState: "running", CreatedAt: deploy4At},
-		}, []string{"api.1 vieja", "api.1 nueva"}, service.LogOptions{Tail: 200, Since: t0}},
-		{"corriendo sin etiqueta: el más nuevo de todas", []docker.Task{
-			{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, Labels: labels(3)},
-			{ID: "t4newnewnewn", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: deploy4At, Labels: labels(4)},
-			{ID: "t0nolabelsxx", Slot: 2, State: "running", DesiredState: "running", CreatedAt: deploy4At},
-		}, []string{"api.1 nueva"}, service.LogOptions{Tail: 200, Since: deploy4At}},
-		{"sin etiquetas: no filtra", []docker.Task{
+		{"reinicios de la actual", []docker.Task{
+			{ID: "t2oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, SpecHash: "spec-2"},
+			{ID: "t3crashcrash", Slot: 1, State: "failed", DesiredState: "shutdown", CreatedAt: t0.Add(time.Minute), SpecHash: "spec-3"},
+			{ID: "t3againagain", Slot: 1, State: "running", DesiredState: "running", CreatedAt: deploy4At, SpecHash: "spec-3"},
+		}, []tl{{"t2oldoldoldo", "vieja"}, {"t3crashcrash", "antes del crash"}, {"t3againagain", "reiniciada"}},
+			[]string{"api.1 antes del crash", "api.1 reiniciada"}, service.LogOptions{Tail: 200, Since: t0.Add(time.Minute)}},
+		{"rollback: la versión a la que se volvió", []docker.Task{
+			{ID: "t2backbackba", Slot: 1, State: "running", DesiredState: "running", CreatedAt: deploy4At.Add(time.Minute), SpecHash: "spec-2"},
+			{ID: "t3failedfail", Slot: 1, State: "failed", DesiredState: "shutdown", CreatedAt: deploy4At, SpecHash: "spec-3"},
+			{ID: "t2oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, SpecHash: "spec-2"},
+		}, []tl{{"t2oldoldoldo", "antes"}, {"t3failedfail", "falló"}, {"t2backbackba", "de vuelta"}},
+			[]string{"api.1 antes", "api.1 de vuelta"}, service.LogOptions{Tail: 200, Since: t0}},
+		{"nada corriendo: no filtra", []docker.Task{
+			{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0, SpecHash: "spec-3"},
+			{ID: "t4newnewnewn", Slot: 1, State: "failed", DesiredState: "shutdown", CreatedAt: deploy4At, SpecHash: "spec-4"},
+		}, []tl{{"t3oldoldoldo", "vieja"}, {"t4newnewnewn", "nueva"}, {"zzzzzzzzzzzz", "desconocida"}},
+			[]string{"api.1 vieja", "api.1 nueva", "api.zzzzzzz desconocida"}, service.LogOptions{Tail: 200}},
+		{"sin versiones: no filtra", []docker.Task{
 			{ID: "t3oldoldoldo", Slot: 1, State: "shutdown", DesiredState: "shutdown", CreatedAt: t0},
 			{ID: "t4newnewnewn", Slot: 1, State: "running", DesiredState: "running", CreatedAt: deploy4At},
-		}, []string{"api.1 vieja", "api.1 nueva", "api.zzzzzzz desconocida"}, service.LogOptions{Tail: 200}},
+		}, []tl{{"t3oldoldoldo", "vieja"}, {"t4newnewnewn", "nueva"}, {"zzzzzzzzzzzz", "desconocida"}},
+			[]string{"api.1 vieja", "api.1 nueva", "api.zzzzzzz desconocida"}, service.LogOptions{Tail: 200}},
 	} {
 		f := newLogsFixture(t)
 		f.docker.PutStackService(naming.Stack("auditfy", "staging", "api"), docker.Service{
 			Name: apiService, Labels: naming.Labels("auditfy", "staging", "api", 4), Replicas: &one,
 		}, c.tasks...)
-		f.docker.AppendServiceLogs(apiService,
-			docker.LogLine{Time: t0.Add(time.Minute), Stream: "stdout", TaskID: "t3oldoldoldo", Text: "vieja"},
-			docker.LogLine{Time: deploy4At.Add(time.Second), Stream: "stdout", TaskID: "t4newnewnewn", Text: "nueva"},
-			docker.LogLine{Time: deploy4At.Add(2 * time.Second), Stream: "stdout", TaskID: "zzzzzzzzzzzz", Text: "desconocida"},
-		)
-		if len(c.tasks) == 3 {
-			f.docker.AppendServiceLogs(apiService, docker.LogLine{Time: deploy4At.Add(3 * time.Second), Stream: "stdout", TaskID: "t0nolabelsxx", Text: "sin etiqueta"})
+		for i, l := range c.logs {
+			f.docker.AppendServiceLogs(apiService, docker.LogLine{Time: deploy4At.Add(time.Duration(i+1) * time.Minute), Stream: "stdout", TaskID: l.task, Text: l.text})
 		}
 		lines, opts := f.openAll(t, logsReq("api", "deploy", "current"))
 		if !slices.Equal(lines, c.lines) {

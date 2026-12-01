@@ -1,7 +1,6 @@
 package usecases
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,12 +36,14 @@ func NewPurgeAppLogs(apps service.LogRetentions, c service.Cluster, clk clock.Cl
 //     quiere corriendo ni una que prepara para correr (ready);
 //   - ya terminó (terminalStates): una que Swarm todavía está deteniendo
 //     tiene el contenedor corriendo;
-//   - y no cumple alguna de las reglas: su deploy no está entre los
-//     KeepDeploys más recientes del servicio (contados entre todas sus
-//     tareas, así que el actual es uno; una tarea sin deploy nunca sale por
-//     esta regla) ni es el de una tarea que Swarm quiere corriendo (que
-//     siempre se conserva, aunque haya uno más nuevo que falló), o se
-//     detuvo hace más de KeepDays días.
+//   - y no cumple alguna de las reglas: su versión (la configuración de su
+//     contenedor: la comparten las tareas de un deploy, también los
+//     reinicios, y un deploy que no cambió nada no crea tareas) no está entre
+//     las KeepDeploys más recientes del servicio (ordenadas por la tarea más
+//     nueva de cada una, contadas entre todas sus tareas, así que la actual
+//     es una; una tarea sin versión nunca sale por esta regla) ni es la de
+//     una tarea que Swarm quiere corriendo (que siempre se conserva, también
+//     después de un rollback), o se detuvo hace más de KeepDays días.
 //
 // Un contenedor que ya no está (lo borró una corrida anterior: Swarm guarda
 // la tarea) no es un error y no cuenta. Si no se puede borrar el de una
@@ -114,23 +115,31 @@ var terminalStates = []string{"complete", "failed", "shutdown", "rejected", "orp
 // expiredTasks son las tareas de un servicio cuyo contenedor se borra (ver
 // Execute), en el orden de tasks.
 func expiredTasks(tasks []service.SwarmTask, app service.LogRetention, local string, now time.Time) []service.SwarmTask {
-	// keep son los KeepDeploys deploys más recientes del servicio y los de
-	// las tareas que Swarm quiere corriendo: después de un deploy que falló y
-	// volvió atrás, el que corre no queda afuera por el que falló.
-	keep := map[int64]bool{}
+	// keep son las KeepDeploys versiones más recientes del servicio (por la
+	// tarea más nueva de cada una) y las de las tareas que Swarm quiere
+	// corriendo: la que corre nunca queda afuera por una más nueva que falló.
+	keep := map[string]bool{}
 	if app.KeepDeploys > 0 {
-		var ids []int64
+		newest := map[string]time.Time{}
+		var versions []string
 		for _, t := range tasks {
-			if t.DeployID > 0 && !slices.Contains(ids, t.DeployID) {
-				ids = append(ids, t.DeployID)
+			if t.Version == "" {
+				continue
+			}
+			if at, ok := newest[t.Version]; !ok {
+				versions = append(versions, t.Version)
+				newest[t.Version] = t.CreatedAt
+			} else if t.CreatedAt.After(at) {
+				newest[t.Version] = t.CreatedAt
 			}
 			if t.DesiredState == "running" {
-				keep[t.DeployID] = true
+				keep[t.Version] = true
 			}
 		}
-		slices.SortFunc(ids, func(a, b int64) int { return cmp.Compare(b, a) }) // del más nuevo al más viejo
-		for _, id := range ids[:min(app.KeepDeploys, len(ids))] {
-			keep[id] = true
+		// De la más nueva a la más vieja; estable, para un orden fijo con empates.
+		slices.SortStableFunc(versions, func(a, b string) int { return newest[b].Compare(newest[a]) })
+		for _, v := range versions[:min(app.KeepDeploys, len(versions))] {
+			keep[v] = true
 		}
 	}
 	cutoff := now.Add(-time.Duration(app.KeepDays) * 24 * time.Hour)
@@ -140,7 +149,7 @@ func expiredTasks(tasks []service.SwarmTask, app service.LogRetention, local str
 			!slices.Contains(terminalStates, t.State) {
 			continue
 		}
-		oldDeploy := app.KeepDeploys > 0 && t.DeployID > 0 && !keep[t.DeployID]
+		oldDeploy := app.KeepDeploys > 0 && t.Version != "" && !keep[t.Version]
 		oldTask := app.KeepDays > 0 && !t.UpdatedAt.IsZero() && t.UpdatedAt.Before(cutoff)
 		if oldDeploy || oldTask {
 			out = append(out, t)

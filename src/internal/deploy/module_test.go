@@ -150,9 +150,9 @@ func TestModuleJobs(t *testing.T) {
 		svc := naming.Service("auditfy", "staging", app, app)
 		f.PutStackService(naming.Stack("auditfy", "staging", app), docker.Service{Name: svc, Labels: naming.Labels("auditfy", "staging", app, 2)},
 			docker.Task{ID: app + "-2", NodeID: "node-1", State: "running", DesiredState: "running", ContainerID: app + "-ctr-2",
-				Labels: map[string]string{naming.LabelDeploy: "2"}},
+				SpecHash: "spec-2", CreatedAt: time.Date(2026, 10, 10, 15, 0, 0, 0, time.UTC)},
 			docker.Task{ID: app + "-1", NodeID: "node-1", State: "shutdown", DesiredState: "shutdown", ContainerID: app + "-ctr-1",
-				Labels: map[string]string{naming.LabelDeploy: "1"}})
+				SpecHash: "spec-1", CreatedAt: time.Date(2026, 10, 10, 14, 0, 0, 0, time.UTC)})
 		f.PutContainer(docker.Container{ID: app + "-ctr-2", Name: svc + ".1.b", Running: true, Status: "running"})
 		f.PutContainer(docker.Container{ID: app + "-ctr-1", Name: svc + ".1.a", Status: "exited"})
 	}
