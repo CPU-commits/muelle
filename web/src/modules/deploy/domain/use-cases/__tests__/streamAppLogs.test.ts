@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ValidationError } from '@/shared/domain'
-import type { AppLogEvent, LogTail } from '../../entities/appLogs'
+import type { AppLogEvent, LogDeployScope, LogTail } from '../../entities/appLogs'
 import { LogStreamFailed } from '../../errors/deployErrors'
 import { APP } from '../../repositories/__fakes__/deployFixtures'
 import { InMemoryDeployRepository } from '../../repositories/__fakes__/inMemoryDeployRepository'
@@ -41,6 +41,47 @@ describe('streamAppLogs', () => {
 			),
 		)
 		expect(repo.appLogQueries).toEqual([{ service: 'api', tail: 200, since }])
+	})
+
+	it('con el deploy actual pasa deploy current, también al reconectar con since', async () => {
+		const repo = new InMemoryDeployRepository()
+		const stream = makeStreamAppLogs({ deploys: repo })
+		const since = new Date('2026-10-10T14:31:51.517Z')
+		const signal = new AbortController().signal
+
+		await collect(stream({ app: APP, service: 'api', tail: 200, deploy: 'current' }, signal))
+		await collect(
+			stream({ app: APP, service: 'api', tail: 200, since, deploy: 'current' }, signal),
+		)
+
+		expect(repo.appLogQueries).toEqual([
+			{ service: 'api', tail: 200, deploy: 'current' },
+			{ service: 'api', tail: 200, since, deploy: 'current' },
+		])
+	})
+
+	it('con todos los deploys no pasa deploy (el backend manda todas las tareas)', async () => {
+		const repo = new InMemoryDeployRepository()
+		await collect(
+			makeStreamAppLogs({ deploys: repo })(
+				{ app: APP, service: 'api', tail: 200, deploy: 'all' },
+				new AbortController().signal,
+			),
+		)
+		expect(repo.appLogQueries).toEqual([{ service: 'api', tail: 200 }])
+	})
+
+	it('un deploy que no es current ni all es un error de validación y no abre nada', async () => {
+		const repo = new InMemoryDeployRepository()
+		const result = collect(
+			makeStreamAppLogs({ deploys: repo })(
+				{ app: APP, service: 'api', tail: 200, deploy: '143' as LogDeployScope },
+				new AbortController().signal,
+			),
+		)
+		await expect(result).rejects.toThrow(ValidationError)
+		await expect(result).rejects.toMatchObject({ field: 'deploy' })
+		expect(repo.appLogQueries).toEqual([])
 	})
 
 	it('una fecha inválida en since es un error de validación', async () => {

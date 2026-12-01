@@ -208,6 +208,7 @@ export const httpDeployRepository: DeployRepository = {
 				query.service,
 				query.tail,
 				query.since ?? null,
+				query.deploy ?? null,
 				signal,
 			)) {
 				if (item.kind === 'open') {

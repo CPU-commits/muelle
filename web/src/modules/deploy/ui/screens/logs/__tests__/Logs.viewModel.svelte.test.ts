@@ -136,6 +136,7 @@ describe('LogsViewModel', () => {
 		const vm = await mounted()
 
 		expect(stream.inputs[0]).toMatchObject({ service: 'api', tail: 200 })
+		expect(stream.inputs[0]?.since).toBeUndefined()
 		expect(vm.services).toEqual(['api', 'worker'])
 
 		stream.push(logLine('GET /health'), logLine('consulta lenta', 'api.2', 'warn'))
@@ -383,6 +384,96 @@ describe('LogsViewModel', () => {
 
 		vm.setTail('7')
 		expect(vm.tail).toBe(500)
+	})
+
+	it('abre en el deploy actual: pide deploy current y lo dice si todavía no escribió nada', async () => {
+		const vm = await mounted()
+
+		expect(vm.deployScope).toBe('current')
+		expect(vm.deployScopeOptions).toEqual(['current', 'all'])
+		expect(stream.inputs).toHaveLength(1)
+		expect(stream.inputs[0]).toMatchObject({ service: 'api', tail: 200, deploy: 'current' })
+		expect(vm.emptyText).toBe(m.deploy_logs_waiting_current())
+
+		vm.setDeployScope('all')
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(2))
+		await vi.waitFor(() => expect(vm.connection).toBe('live'))
+		expect(vm.emptyText).toBe(m.deploy_logs_waiting())
+	})
+
+	it('pasar a todos los deploys abre otro stream sin deploy, de cero', async () => {
+		const vm = await mounted()
+		stream.push(logLine('uno', 'api.1', 'info', '2026-10-10T14:31:51.517Z'))
+		await vi.waitFor(() => expect(vm.lines).toHaveLength(1))
+		vm.togglePause()
+		stream.push(logLine('en pausa', 'api.1', 'info', '2026-10-10T14:31:52.000Z'))
+		await vi.waitFor(() => expect(vm.pending).toHaveLength(1))
+
+		vm.setDeployScope('all')
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(2))
+
+		expect(vm.deployScope).toBe('all')
+		expect(stream.signals[0]?.aborted).toBe(true)
+		// De cero: con `tail` y sin `since` (lo de antes no es el punto desde donde seguir).
+		expect(stream.inputs[1]).toMatchObject({ service: 'api', tail: 200, deploy: 'all' })
+		expect(stream.inputs[1]?.since).toBeUndefined()
+		expect(vm.lines).toHaveLength(0)
+		expect(vm.pending).toHaveLength(0)
+
+		// Volver al deploy actual: otra vez de cero, con deploy current.
+		vm.setDeployScope('current')
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(3))
+		expect(stream.inputs[2]).toMatchObject({ service: 'api', tail: 200, deploy: 'current' })
+		expect(stream.inputs[2]?.since).toBeUndefined()
+	})
+
+	it('elegir el mismo alcance o uno que no existe no abre otro stream', async () => {
+		const vm = await mounted()
+
+		vm.setDeployScope('current')
+		vm.setDeployScope('anterior')
+		await flushed()
+
+		expect(vm.deployScope).toBe('current')
+		expect(stream.inputs).toHaveLength(1)
+		expect(vm.connection).toBe('live')
+	})
+
+	it('al reconectar con since sigue con el mismo deploy', async () => {
+		const vm = await mounted({ ...FAST, reconnectBaseMs: 60_000, reconnectMaxMs: 60_000 })
+		stream.push(logLine('uno', 'api.1', 'info', '2026-10-10T14:31:51.517Z'))
+		await vi.waitFor(() => expect(vm.lines).toHaveLength(1))
+
+		stream.fail()
+		await vi.waitFor(() => expect(vm.connection).toBe('retrying'))
+		vm.reconnect()
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(2))
+		expect(stream.inputs[1]).toMatchObject({ service: 'api', deploy: 'current' })
+		expect(stream.inputs[1]?.since?.toISOString()).toBe('2026-10-10T14:31:51.517Z')
+
+		// Con todos los deploys, la reconexión tampoco lo cambia.
+		vm.setDeployScope('all')
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(3))
+		await vi.waitFor(() => expect(vm.connection).toBe('live'))
+		stream.push(logLine('dos', 'api.1', 'info', '2026-10-10T14:31:53.000Z'))
+		await vi.waitFor(() => expect(vm.lines).toHaveLength(1))
+		stream.fail()
+		await vi.waitFor(() => expect(vm.connection).toBe('retrying'))
+		vm.reconnect()
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(4))
+		expect(stream.inputs[3]).toMatchObject({ service: 'api', deploy: 'all' })
+		expect(stream.inputs[3]?.since?.toISOString()).toBe('2026-10-10T14:31:53.000Z')
+	})
+
+	it('cambiar de servicio se queda con el alcance elegido', async () => {
+		const vm = await mounted()
+		vm.setDeployScope('all')
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(2))
+
+		vm.selectService('worker')
+		await vi.waitFor(() => expect(stream.inputs).toHaveLength(3))
+		expect(vm.deployScope).toBe('all')
+		expect(stream.inputs[2]).toMatchObject({ service: 'worker', tail: 200, deploy: 'all' })
 	})
 
 	it('filtra por texto y por tarea', async () => {
