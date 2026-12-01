@@ -178,6 +178,11 @@ func TestContractDomainsWired(t *testing.T) {
 		t.Fatalf("POST: %v", got)
 	}
 	expect(t, "borrar la app con un dominio", e.do("DELETE", P+"/stages/tmp/apps/api", nil, s), http.StatusConflict, "not_empty")
+	w := e.do("GET", P+"/stages/tmp/apps/api/incoming-routes", nil, s)
+	httptestutil.Expect(t, w, http.StatusOK)
+	if got := strings.TrimSpace(w.Body.String()); got != `{"routes":[]}` {
+		t.Fatalf("GET incoming-routes: %s", got)
+	}
 
 	httptestutil.Expect(t, e.do("DELETE", D+"/api.p.cl", nil, s), http.StatusNoContent)
 	httptestutil.Expect(t, e.do("DELETE", P+"/stages/tmp/apps/api", nil, s), http.StatusNoContent)

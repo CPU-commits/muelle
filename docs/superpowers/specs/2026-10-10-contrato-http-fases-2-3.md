@@ -85,7 +85,7 @@ Los streams (`…/log/stream` y `…/logs`) son `text/event-stream`:
 | `POST/GET {app}/deploys`, `GET {app}/deploys/{id}`, `…/log`, `…/log/stream`, `POST {app}/rollback` | `deploy` | 2 |
 | `GET {app}/status`, `GET {app}/logs` | `deploy` (tiene el cliente de Docker de los servicios) | 2 |
 | `/registries` | `deploy` (son las credenciales de las imágenes) | 2 |
-| `GET/POST {app}/domains`, `PATCH/DELETE {app}/domains/{hostname}`, `POST …/adopt`, `POST …/retry`, `GET/PUT …/routes` | `ingress` | 3 |
+| `GET/POST {app}/domains`, `PATCH/DELETE {app}/domains/{hostname}`, `POST …/adopt`, `POST …/retry`, `GET/PUT …/routes`, `GET {app}/incoming-routes` | `ingress` | 3 |
 | `GET /proxy` | `ingress` | 3 |
 | `GET/PATCH /settings` (claves del proxy y el DNS) | `admin`, con el aviso a `ingress` | ya está (etapa de contratos) |
 | `POST /api/v1/mcp` (§8) | `cmd/mcp` (el servidor y el kit de herramientas) y el `infra/in/mcp` de `catalog`, `secrets`, `deploy` e `ingress` (las herramientas de cada uno) | MCP |
@@ -659,6 +659,7 @@ Ningún endpoint de esta sección acepta tokens (§10.1), salvo `GET {app}/domai
 | `POST {app}/domains/{hostname}/retry` | sin cuerpo (o `{}`) | `200 dominio` |
 | `GET {app}/domains/{hostname}/routes` · token | — | `200 {"routes": [regla]}`, ordenadas por `path_prefix`. Un token, solo dentro de su alcance (§8.1) |
 | `PUT {app}/domains/{hostname}/routes` | `{"routes": [regla]}`: reemplaza todas; `[]` las borra | `200 {"routes": [regla]}` |
+| `GET {app}/incoming-routes` | — | `200 {"routes": [regla entrante]}`, ordenadas por `hostname` y después por `path_prefix` (ver "Rutas entrantes") |
 
 `{hostname}` va url-encoded y tiene que pertenecer a esa app. Si no: `404 not_found`, aunque exista en otra. En `adopt` y `retry`, un cuerpo que no es vacío ni `{}` es `400 invalid_json`, como en el rollback (§2.7).
 
@@ -730,6 +731,21 @@ Un dominio puede repartir sus rutas entre apps del mismo stage. Cada regla es `p
 - `target_service` y `target_port`: las mismas reglas que el destino del dominio. En una app de formulario, el servicio es el slug de la app.
 
 - **Auditoría:** `domain.create`, `domain.update`, `domain.delete`, `domain.adopt`, `domain.retry` y `domain.routes` (un `PUT …/routes` que cambió algo), con target `domain:<hostname>` y details `{"app": "<p>/<s>/<a>"}`.
+
+#### Rutas entrantes
+
+`GET {app}/incoming-routes` lista las reglas de ruta de los dominios de **otras apps** cuyo destino es esta app, para que el panel las muestre en "Rutas entrantes" (solo lectura). Las reglas de los dominios propios de la app no salen: ya están en `GET {app}/domains/{hostname}/routes`.
+
+```json
+{ "routes": [
+  { "hostname": "api.aumi.cl", "app": "backend", "path_prefix": "/webhooks", "target_service": "extractor", "target_port": 8080 }
+] }
+```
+
+- **`app`** es el slug de la app dueña del dominio, donde se edita la regla (`PUT {app}/domains/{hostname}/routes` de esa app). Es del mismo proyecto y stage, como toda regla.
+- **Orden:** por `hostname` y, en cada uno, por `path_prefix`. Sin reglas entrantes, `{"routes": []}` (nunca `null`).
+- **Solo con sesión:** nombra dominios de otras apps, así que un token recibe `403 token_not_allowed`, aunque la app esté en su alcance.
+- Una app que no existe: `404 not_found`. No audita ni toca Caddy.
 
 ### 3.3 `GET /proxy` → 200 · sesión
 
@@ -1547,6 +1563,8 @@ Los campos que sume el dominio después también los lee un token, salvo que la 
 
 **Las reglas de ruta** (§3.2) siguen la misma regla: `GET {app}/domains/{hostname}/routes` lo lee un token dentro de su alcance, con la misma respuesta que una sesión, y `PUT …/routes` es de sesión (`403 token_not_allowed`).
 
+`GET {app}/incoming-routes` (§3.2) no: nombra dominios de otras apps, y es de sesión (`403 token_not_allowed`).
+
 **La matriz REST**, con el proyecto `p1` (stages `s1` y `s2`) y otro proyecto `p2`:
 
 | Endpoint `· token` ↓ · token → | `p1` | `p1/s1` | `p1`, solo lectura | `p1/s1`, solo lectura | todos los proyectos |
@@ -1560,7 +1578,7 @@ Los campos que sume el dominio después también los lee un token, salvo que la 
 | Escritura en `p1/s2` | ✓ | `out_of_scope` | `read_only_token` | `read_only_token` | `read_only_token` |
 | Escritura en `p2` | `out_of_scope` | `out_of_scope` | `read_only_token` | `read_only_token` | `read_only_token` |
 
-Los endpoints de sesión (`GET /projects`, `/tokens`, `/registries`, `/settings`, `/audit`, `/proxy`, los dominios salvo su `GET`…) responden `403 token_not_allowed` a todo token, como hoy.
+Los endpoints de sesión (`GET /projects`, `/tokens`, `/registries`, `/settings`, `/audit`, `/proxy`, `GET {app}/incoming-routes`, los dominios salvo su `GET`…) responden `403 token_not_allowed` a todo token, como hoy.
 
 ### 8.2 `POST /api/v1/mcp` · mcp
 
