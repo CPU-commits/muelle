@@ -90,31 +90,27 @@ func parseAppLogsQuery(in dto.AppLogsRequest) (appLogsQuery, error) {
 	return q, nil
 }
 
-// currentDeploy es el deploy actual de las tareas de un servicio (deploy=current,
-// contrato §2.9): el más nuevo de las que Swarm quiere corriendo o, si
-// ninguna tiene la etiqueta muelle.deploy, el más nuevo de todas; 0 si
-// ninguna la tiene. since es cuándo se creó la primera tarea de ese deploy o
-// de uno más nuevo.
-func currentDeploy(tasks []service.SwarmTask) (id int64, since time.Time) {
-	var newest int64
+// currentVersions son las versiones actuales de las tareas de un servicio
+// (deploy=current, contrato §2.9): las de las tareas que Swarm quiere
+// corriendo; nil si no hay ninguna (o ninguna tiene versión), y entonces no
+// se filtra. since es cuándo se creó la primera tarea de esas versiones: los
+// reinicios de un deploy y, después de un rollback, las tareas de antes del
+// deploy que falló, tienen la misma versión.
+func currentVersions(tasks []service.SwarmTask) (current map[string]bool, since time.Time) {
 	for _, t := range tasks {
-		newest = max(newest, t.DeployID)
-		if t.DesiredState == "running" {
-			id = max(id, t.DeployID)
+		if t.DesiredState == "running" && t.Version != "" {
+			if current == nil {
+				current = map[string]bool{}
+			}
+			current[t.Version] = true
 		}
 	}
-	if id == 0 {
-		id = newest
-	}
-	if id == 0 {
-		return 0, time.Time{}
-	}
 	for _, t := range tasks {
-		if t.DeployID >= id && (since.IsZero() || t.CreatedAt.Before(since)) {
+		if current[t.Version] && (since.IsZero() || t.CreatedAt.Before(since)) {
 			since = t.CreatedAt
 		}
 	}
-	return id, since
+	return current, since
 }
 
 // Open valida y abre el log, en el orden del contrato §2.9: la app (404), la
@@ -123,9 +119,9 @@ func currentDeploy(tasks []service.SwarmTask) (id int64, since time.Time) {
 // (naming.Service, con "_": nunca es un id ni un prefijo de id) y tiene que
 // llevar todas las etiquetas de la app; ServiceLogs recibe su ID. Cerrar el
 // stream (Close) siempre. Con deploy=current, el log empieza cuando se creó
-// la primera tarea del deploy actual (o en since, si es más tarde) y deja
-// solo las líneas de las tareas de ese deploy o de uno más nuevo: un deploy
-// durante un follow sigue saliendo.
+// la primera tarea de las versiones actuales (o en since, si es más tarde) y
+// deja solo las líneas de las tareas de esas versiones y de las que aparecen
+// después de abrir: un deploy durante un follow sigue saliendo.
 func (u *AppLogs) Open(ctx context.Context, in dto.AppLogsRequest) (*AppLogStream, error) {
 	app, err := u.apps.Get(ctx, in.Project, in.Stage, in.App)
 	if err != nil {
@@ -158,10 +154,10 @@ func (u *AppLogs) Open(ctx context.Context, in dto.AppLogsRequest) (*AppLogStrea
 	if err != nil {
 		return nil, err
 	}
-	var minDeploy int64 // 0: sin filtro
+	var current map[string]bool // nil: sin filtro
 	if q.current {
 		var start time.Time
-		if minDeploy, start = currentDeploy(tasks); minDeploy > 0 && q.opts.Since.Before(start) {
+		if current, start = currentVersions(tasks); current != nil && q.opts.Since.Before(start) {
 			q.opts.Since = start
 		}
 	}
@@ -175,10 +171,13 @@ func (u *AppLogs) Open(ctx context.Context, in dto.AppLogsRequest) (*AppLogStrea
 	sctx, cancel := context.WithCancel(ctx)
 	s := &AppLogStream{
 		cluster: u.cluster, serviceID: svc.ID, short: q.service, masker: service.NewMasker(secrets),
-		slots: map[string]int{}, deploys: map[string]int64{}, unknown: map[string]bool{}, global: svc.Replicas == nil,
-		minDeploy: minDeploy, st: st, cancel: cancel, out: make(chan dto.AppLogLine),
+		slots: map[string]int{}, versions: map[string]string{}, unknown: map[string]bool{}, global: svc.Replicas == nil,
+		current: current, opened: map[string]bool{}, st: st, cancel: cancel, out: make(chan dto.AppLogLine),
 	}
 	s.setSlots(tasks)
+	for _, t := range tasks {
+		s.opened[t.ID] = true
+	}
 	raw := make(chan service.LogLine)
 	s.wg.Go(func() { s.read(sctx, raw) })
 	s.wg.Go(func() { s.process(sctx, raw) })
@@ -195,15 +194,16 @@ type AppLogStream struct {
 	masker    service.Masker
 	global    bool
 
-	// slots y deploys son el slot y el DeployID de cada tarea conocida;
+	// slots y versions son el slot y la Version de cada tarea conocida;
 	// unknown, las que se buscaron y no están (no se vuelve a preguntar).
 	// Solo los usa process.
-	slots   map[string]int
-	deploys map[string]int64
-	unknown map[string]bool
-	// minDeploy es el deploy actual con deploy=current: sale solo lo de sus
-	// tareas y las de uno más nuevo. 0: todo.
-	minDeploy int64
+	slots    map[string]int
+	versions map[string]string
+	unknown  map[string]bool
+	// current son las versiones actuales con deploy=current: sale solo lo de
+	// sus tareas y lo de las que no estaban al abrir (opened). nil: todo.
+	current map[string]bool
+	opened  map[string]bool
 
 	st        service.LogStream
 	cancel    context.CancelFunc
@@ -234,7 +234,7 @@ func (s *AppLogStream) Close() {
 func (s *AppLogStream) setSlots(tasks []service.SwarmTask) {
 	for _, t := range tasks {
 		s.slots[t.ID] = t.Slot
-		s.deploys[t.ID] = t.DeployID
+		s.versions[t.ID] = t.Version
 	}
 }
 
@@ -332,14 +332,18 @@ func (s *AppLogStream) line(ctx context.Context, l service.LogLine) dto.AppLogLi
 	return out
 }
 
-// keep dice si la línea sale. Con deploy=current, solo las de las tareas del
-// deploy actual o de uno más nuevo: no salen la de una tarea que no está ni
-// un pedazo que llegó sin su línea (no se sabe de qué tarea es).
+// keep dice si la línea sale. Con deploy=current, solo las de las tareas de
+// las versiones actuales y las de las tareas que aparecieron después de
+// abrir (un deploy durante el follow): no salen la de una tarea que no está
+// ni un pedazo que llegó sin su línea (no se sabe de qué tarea es).
 func (s *AppLogStream) keep(ctx context.Context, l service.LogLine) bool {
-	if s.minDeploy == 0 {
+	if s.current == nil {
 		return true
 	}
-	return l.TaskID != "" && s.known(ctx, l.TaskID) && s.deploys[l.TaskID] >= s.minDeploy
+	if l.TaskID == "" || !s.known(ctx, l.TaskID) {
+		return false
+	}
+	return !s.opened[l.TaskID] || s.current[s.versions[l.TaskID]]
 }
 
 // known dice si la tarea está entre las conocidas. Una tarea desconocida (un

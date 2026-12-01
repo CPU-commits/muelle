@@ -262,9 +262,11 @@ type SwarmTask struct {
 	Slot                     int // 0 en un servicio global
 	State, DesiredState, Err string
 	ContainerID              string
-	// DeployID es el deploy que creó la tarea: la etiqueta muelle.deploy de
-	// su contenedor; 0 si no la tiene o no es un entero positivo.
-	DeployID             int64
+	// Version es la configuración del contenedor de la tarea (el hash de su
+	// spec de Swarm): las tareas de un deploy la comparten, también los
+	// reinicios; un deploy que cambia el contenedor crea tareas con otra, y
+	// uno que no cambia nada no crea tareas. Vacía si Docker no la da.
+	Version              string
 	CreatedAt, UpdatedAt time.Time
 }
 

@@ -463,7 +463,7 @@ Los logs de un servicio, en vivo. No se guarda nada (§10).
 | `tail` | De 0 a 5000; 200 por defecto. Otro valor: `422 invalid` con `tail: …` |
 | `since` | Una fecha RFC 3339 (el panel manda milisegundos: `2026-10-10T14:31:40.118Z`). Reemplaza a `tail`: si vienen los dos, manda `since` y `tail` no se mira. Se mandan las líneas escritas desde `since`, **inclusive** (la hora de Docker, con nanosegundos, ≥ `since`), hasta las últimas 5000 (`LogOptions{Since: since, Tail: 5000}`). Si no es una fecha: `422 invalid` con `since: …` |
 | `follow` | `1` deja el stream abierto. Si no viene, viene vacío o es `0`, manda las líneas de `tail` (o de `since`), un `end` y cierra. Otro valor: `422 invalid` con `follow: …` |
-| `deploy` | `current` deja solo las líneas del deploy actual (ver abajo). Si no viene o viene vacío, las de todas las tareas que Swarm guarda, también las de deploys anteriores. Otro valor: `422 invalid` con `deploy: tiene que ser current` |
+| `deploy` | `current` deja solo las líneas de la versión actual de las tareas (ver abajo). Si no viene o viene vacío, las de todas las tareas que Swarm guarda, también las de deploys anteriores. Otro valor: `422 invalid` con `deploy: tiene que ser current` |
 
 El orden de los errores: primero la app (`404`), después la query (`422`, en el orden de la tabla) y al final el servicio en Swarm (`404`, `503`).
 
@@ -477,14 +477,14 @@ El orden de los errores: primero la app (`404`), después la query (`422`, en el
 1. es del nodo local (el de otro nodo no se puede borrar desde ahí: su log queda hasta que Swarm descarta la tarea);
 2. Swarm la dio de baja (`DesiredState` `shutdown` o `remove`): nunca una que quiere corriendo ni una que prepara para correr (`ready`);
 3. ya terminó (`State` `complete`, `failed`, `shutdown`, `rejected`, `orphaned` o `remove`): una que Swarm todavía está deteniendo tiene el contenedor corriendo;
-4. y no cumple alguna de las dos reglas: su deploy (la etiqueta `muelle.deploy`) no está entre los últimos N deploys del servicio, contados entre todas sus tareas (el actual es uno; una tarea sin la etiqueta nunca sale por esta regla), o se detuvo (`UpdatedAt`) hace más de X días (justo X días todavía queda). El deploy de las tareas que Swarm quiere corriendo siempre se conserva, aunque haya uno más nuevo que falló (después de un deploy que volvió atrás).
+4. y no cumple alguna de las dos reglas: su versión (ver `deploy=current`, abajo) no está entre las últimas N versiones del servicio, o se detuvo (`UpdatedAt`) hace más de X días (justo X días todavía queda). Las versiones se ordenan de la más nueva a la más vieja por la tarea más nueva de cada una, contadas entre todas las tareas del servicio (la actual es una). Los reinicios de un deploy son una sola versión, y un deploy que no cambió nada no crea tareas ni cuenta. La versión de las tareas que Swarm quiere corriendo siempre se conserva, aunque haya una más nueva que falló. Una tarea sin versión nunca sale por esta regla.
 
 Borra sin `force`. Un contenedor que ya no está (lo borró una corrida anterior: Swarm guarda la tarea) no es un error. Si el de una tarea no se puede borrar (por ejemplo, porque sigue corriendo), esa tarea se salta y siguen las demás; el error queda en el log de muelle. Un error en una app no frena a las demás. Con Docker caído, el job falla y lo reintenta en una hora. Si borró alguno, queda en el log de muelle: `logs purgados contenedores=N`.
 
-**`deploy=current`.** Cada contenedor que crea muelle lleva la etiqueta `muelle.deploy` con el id del deploy (`naming.Labels`); en Swarm está en el `ContainerSpec` de la tarea.
-1. El deploy actual es el más nuevo entre las tareas que Swarm quiere corriendo (`DesiredState` `running`). Si ninguna lleva la etiqueta, el más nuevo entre todas. Si ninguna la lleva, no se filtra (como sin `deploy`).
-2. El log empieza cuando se creó la primera tarea de ese deploy o de uno más nuevo. Sin `since`: `LogOptions{Since: esa hora, Tail: tail}`, así llegan las últimas `tail` desde ahí. Con `since`, manda la más tardía de las dos (y `Tail: 5000`, como siempre con `since`).
-3. Salen solo las líneas de las tareas de ese deploy o de uno más nuevo: un deploy durante un stream con `follow` sigue saliendo, y una línea que una tarea vieja escribe mientras se apaga no sale. Una tarea que no estaba al abrir se busca una vez (la misma búsqueda que para `task`); si no aparece, sus líneas no salen. Tampoco sale un pedazo de una línea larga que llegó sin su línea: no se sabe de qué tarea es.
+**`deploy=current`.** Los contenedores no llevan la etiqueta `muelle.deploy` (está solo en el servicio), así que el deploy de una tarea se mide por su **versión**: la configuración del contenedor de la tarea (su spec de Swarm: imagen, comando, entorno, etiquetas, recursos…), como el sha256 de su JSON. Las tareas de un deploy la comparten, también los reinicios después de un crash; un deploy que cambia el contenedor crea tareas con otra, y un deploy que no cambió nada no crea tareas (sigue el mismo contenedor). Un rollback de Swarm crea tareas nuevas con la versión anterior.
+1. Las versiones actuales son las de las tareas que Swarm quiere corriendo (`DesiredState` `running`) al abrir. Si no hay ninguna, no se filtra (como sin `deploy`).
+2. El log empieza cuando se creó la primera tarea de esas versiones. Sin `since`: `LogOptions{Since: esa hora, Tail: tail}`, así llegan las últimas `tail` desde ahí. Con `since`, manda la más tardía de las dos (y `Tail: 5000`, como siempre con `since`).
+3. Salen solo las líneas de las tareas de esas versiones y las de las tareas que aparecen después de abrir: un deploy durante un stream con `follow` sigue saliendo, y una línea que una tarea de otra versión escribe mientras se apaga no sale. Una tarea que no estaba al abrir se busca una vez (la misma búsqueda que para `task`); si no aparece, sus líneas no salen. Tampoco sale un pedazo de una línea larga que llegó sin su línea: no se sabe de qué tarea es.
 
 **Los eventos:**
 
@@ -599,7 +599,7 @@ Es solo lectura: viene de la configuración guardada, no de Swarm.
 
 | Campo | Qué |
 |---|---|
-| `log_retention_deploys` | Conserva los logs de los últimos N deploys de cada servicio. De 0 a 100; 0 es "sin límite" |
+| `log_retention_deploys` | Conserva los logs de las últimas N versiones de cada servicio (§2.9): cada deploy que cambió el contenedor es una; uno que no cambió nada no cuenta, y los reinicios son de la misma. De 0 a 100; 0 es "sin límite" |
 | `log_retention_days` | Borra los logs de las tareas que se detuvieron hace más de X días. De 0 a 365; 0 es "sin límite" |
 
 Se borra lo que no cumpla cualquiera de las dos; con las dos en 0 (por defecto, también en las apps que ya había) no se borra nada. Lo aplica el job "retención de logs" (§2.9).
