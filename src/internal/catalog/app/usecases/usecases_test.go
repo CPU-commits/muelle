@@ -689,7 +689,7 @@ func TestAuditTrail(t *testing.T) {
 	}
 }
 
-// PATCH con la retención de logs (contrato §2.9): cada campo es opcional (el
+// PATCH con la retención de logs (contrato §2.13): cada campo es opcional (el
 // que falta no cambia), no marca cambios pendientes, se valida y se audita
 // en fields como deploy_timeout_s.
 func TestUpdateAppLogRetention(t *testing.T) {

@@ -296,6 +296,47 @@ func TestPurgeAppLogsErrorContinues(t *testing.T) {
 	}
 }
 
+// Si no se pueden leer las tareas de un servicio, esa app se corta con el
+// error (con su nombre) y las demás siguen; un servicio que se borró entre
+// las dos lecturas (no está) se saltea sin error.
+func TestPurgeAppLogsTasksError(t *testing.T) {
+	f := newPurgeFixture(t)
+	f.policy(t, "api", 1, 0)
+	f.policy(t, "web", 1, 0)
+	f.putService("api", "api",
+		ptask{id: "a2", desired: "running", version: "v2"},
+		ptask{id: "a1", desired: "shutdown", version: "v1", stopped: day})
+	f.putService("web", "web",
+		ptask{id: "w2", desired: "running", version: "v2"},
+		ptask{id: "w1", desired: "shutdown", version: "v1", stopped: day})
+	boom := errors.New("boom")
+	f.docker.FailNext("ListTasks", boom) // el de api, la primera app
+
+	n, err := f.u.Execute(context.Background())
+	if !errors.Is(err, boom) || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if !strings.Contains(err.Error(), "auditfy/staging/api") {
+		t.Fatalf("el error debe nombrar la app: %v", err)
+	}
+	if got := f.gone("a1", "w1"); !slices.Equal(got, []string{"w1"}) {
+		t.Fatalf("sin contenedor: %v", got)
+	}
+
+	g := newPurgeFixture(t)
+	g.policy(t, "api", 1, 0)
+	g.putService("api", "api",
+		ptask{id: "a2", desired: "running", version: "v2"},
+		ptask{id: "a1", desired: "shutdown", version: "v1", stopped: day})
+	g.docker.FailNext("ListTasks", docker.ErrNotFound)
+	if n, err := g.u.Execute(context.Background()); err != nil || n != 0 {
+		t.Fatalf("servicio que ya no está: n=%d err=%v", n, err)
+	}
+	if got := g.gone("a1"); len(got) != 0 {
+		t.Fatalf("no debió borrar nada: %v", got)
+	}
+}
+
 // Con Docker caído (o sin Swarm), el job devuelve el error sin seguir.
 func TestPurgeAppLogsDockerDown(t *testing.T) {
 	f := newPurgeFixture(t)
