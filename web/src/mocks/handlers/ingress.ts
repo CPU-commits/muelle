@@ -362,6 +362,24 @@ export const ingressHandlers: RequestHandler[] = [
 		return HttpResponse.json({ routes: ingressDb.routes(hostname) })
 	}),
 
+	// Las rutas entrantes de una app (contrato §3.2): `{"routes":[…]}` con las reglas de los
+	// dominios de otras apps del stage que van a esta. Solo con sesión; una app que no existe
+	// es `404 not_found`.
+	http.get(api('/projects/:p/stages/:s/apps/:a/incoming-routes'), ({ params }) => {
+		const denied = requireSession()
+		if (denied) return denied
+		const project = param(params, 'p')
+		const stage = param(params, 's')
+		const app = param(params, 'a')
+		if (!catalogDb.findApp(project, stage, app)) {
+			return apiError(404, 'not_found', `no existe la app ${project}/${stage}/${app}`)
+		}
+		// Siembra los dominios de las apps del stage, como si alguien los hubiera abierto.
+		for (const other of catalogDb.appsOf(project, stage))
+			ingressDb.list(project, stage, other.slug)
+		return HttpResponse.json({ routes: ingressDb.incomingRoutes(project, stage, app) })
+	}),
+
 	// Reemplaza todas (`[]` las borra). El dominio no cambia: ni su estado ni su `updated_at`.
 	http.put(api(`${DOMAINS}/:hostname/routes`), async ({ params, request }) => {
 		const denied = requireSession()

@@ -192,8 +192,14 @@ type Task struct {
 	ContainerID  string // vacío hasta que se crea el contenedor
 	ExitCode     int
 	Image        string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time // el último cambio de estado ("desde")
+	// SpecHash es el sha256 (hex) del JSON del spec de la tarea: la
+	// configuración de su contenedor (imagen, comando, entorno, etiquetas,
+	// recursos, ForceUpdate…). Las tareas de un deploy lo comparten, también
+	// los reinicios después de un crash; un deploy que cambia el contenedor
+	// crea tareas con otro, y uno que no cambia nada no crea tareas.
+	SpecHash  string
+	CreatedAt time.Time
+	UpdatedAt time.Time // el último cambio de estado ("desde")
 }
 
 // Los streams de una línea de log.

@@ -14,6 +14,7 @@ import {
 } from '../../../domain'
 import { catalogErrorMessage } from '../../components/catalogMessages'
 import { guardUnsavedChanges } from '../../components/unsavedGuard'
+import { LogRetentionViewModel } from '../logRetention'
 import { lineCount, loadYamlEditor, loadYamlSyntax } from '../../components/yamlEditor'
 
 /** Un problema que impide guardar, en una línea del YAML. */
@@ -47,6 +48,8 @@ export class ComposeConfigViewModel {
 	// Si el chunk no baja (sin red, un deploy que lo borró), el YAML se edita en el textarea
 	// y se guarda igual, sin la revisión de sintaxis: el backend solo pide que no esté vacío.
 	readonly #syntax = loadYamlSyntax().catch(() => null)
+	/** "Retención de logs": se guarda sola, sin el YAML (no es un cambio de configuración). */
+	readonly retention
 
 	readonly #app: () => ComposeApp
 	readonly #client = useQueryClient()
@@ -55,7 +58,9 @@ export class ComposeConfigViewModel {
 	constructor(app: () => ComposeApp) {
 		this.#app = app
 		this.draft = untrack(() => app().composeYaml)
-		guardUnsavedChanges(() => this.isDirty)
+		this.retention = new LogRetentionViewModel(app)
+		// `isDirty` es solo el YAML (el aviso "Sin guardar" del editor); al salir cuenta todo.
+		guardUnsavedChanges(() => this.isDirty || this.retention.isDirty)
 	}
 
 	get ref(): AppRef {

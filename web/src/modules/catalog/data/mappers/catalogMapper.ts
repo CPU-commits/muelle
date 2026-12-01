@@ -77,6 +77,8 @@ export function appFromDto(dto: AppDto): App {
 		stage: dto.stage as StageSlug,
 		slug: dto.slug as AppSlug,
 		deployTimeoutSeconds: dto.deploy_timeout_s,
+		logRetentionDeploys: dto.log_retention_deploys,
+		logRetentionDays: dto.log_retention_days,
 		configChangedAt: new Date(dto.config_changed_at),
 		lastDeployedAt: dto.last_deployed_at ? new Date(dto.last_deployed_at) : null,
 		pendingChanges: dto.pending_changes,
@@ -149,5 +151,11 @@ export function updateAppPayload(changes: AppChanges): UpdateAppPayload {
 		...(changes.deployTimeoutSeconds === undefined
 			? {}
 			: { deploy_timeout_s: changes.deployTimeoutSeconds }),
+		...(changes.logRetentionDeploys === undefined
+			? {}
+			: { log_retention_deploys: changes.logRetentionDeploys }),
+		...(changes.logRetentionDays === undefined
+			? {}
+			: { log_retention_days: changes.logRetentionDays }),
 	}
 }

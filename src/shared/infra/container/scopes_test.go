@@ -452,6 +452,8 @@ func TestReadOnlyTokenScopes(t *testing.T) {
 			{"POST", "/api/v1/projects/p1/stages/s1/apps/a/domains/a.p1.cl/adopt", nil},
 			{"POST", "/api/v1/projects/p1/stages/s1/apps/a/domains/a.p1.cl/retry", nil},
 			{"PUT", "/api/v1/projects/p1/stages/s1/apps/a/domains/a.p1.cl/routes", map[string]any{"routes": []any{}}},
+			// Las reglas entrantes nombran dominios de otras apps: solo sesión.
+			{"GET", "/api/v1/projects/p1/stages/s1/apps/a/incoming-routes", nil},
 		} {
 			expect(t, fmt.Sprintf("%s: %s %s", k.name, c.method, c.path), e.bearer(k.token, c.method, c.path, c.body), 403, "token_not_allowed")
 		}

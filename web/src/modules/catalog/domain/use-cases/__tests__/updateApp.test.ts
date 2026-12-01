@@ -4,6 +4,7 @@ import {
 	InvalidAppSpec,
 	InvalidCompose,
 	InvalidDeployTimeout,
+	InvalidLogRetention,
 	KindMismatch,
 	makeUpdateApp,
 	newServiceSpec,
@@ -47,6 +48,44 @@ describe('updateApp', () => {
 		})
 
 		expect(saved).toMatchObject({ deployTimeoutSeconds: 120, pendingChanges: false })
+	})
+
+	it('la retención de logs sola no es un cambio de configuración, en los dos tipos', async () => {
+		const catalog = repo()
+		const update = makeUpdateApp({ catalog })
+
+		const saved = await update({
+			ref: api,
+			changes: { logRetentionDeploys: 100, logRetentionDays: 0 },
+		})
+
+		expect(saved).toMatchObject({
+			logRetentionDeploys: 100,
+			logRetentionDays: 0,
+			pendingChanges: false,
+		})
+		expect(catalog.lastChanges).toEqual({ logRetentionDeploys: 100, logRetentionDays: 0 })
+		await expect(
+			update({ ref: agents, changes: { logRetentionDays: 365 } }),
+		).resolves.toMatchObject({ kind: 'compose', logRetentionDeploys: 0, logRetentionDays: 365 })
+	})
+
+	it('la retención fuera de rango no llega al backend: InvalidLogRetention en su campo', async () => {
+		const catalog = repo()
+		const update = makeUpdateApp({ catalog })
+
+		for (const [changes, field] of [
+			[{ logRetentionDeploys: 101 }, 'logRetentionDeploys'],
+			[{ logRetentionDeploys: -1 }, 'logRetentionDeploys'],
+			[{ logRetentionDays: 366 }, 'logRetentionDays'],
+			[{ logRetentionDeploys: 10, logRetentionDays: -1 }, 'logRetentionDays'],
+		] as const) {
+			const error = await update({ ref: api, changes }).catch((reason: unknown) => reason)
+			expect(error, JSON.stringify(changes)).toBeInstanceOf(InvalidLogRetention)
+			expect(error).toMatchObject({ field })
+		}
+		expect(catalog.calls.updateApp).toBe(0)
+		expect(catalog.apps[0]).toMatchObject({ logRetentionDeploys: 0, logRetentionDays: 0 })
 	})
 
 	it('valida lo que se manda y nada más', async () => {

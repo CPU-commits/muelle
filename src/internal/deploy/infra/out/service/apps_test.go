@@ -208,3 +208,35 @@ func TestDomainTargetsByAppIncludesRoutes(t *testing.T) {
 		t.Fatalf("ByApp de la app del dominio:\n got %+v\nwant %+v", got, want)
 	}
 }
+
+// WithLogRetention son las apps con alguna regla de retención de logs
+// (log_keep_deploys o log_keep_days > 0), ordenadas por proyecto, stage y app;
+// [] si ninguna tiene.
+func TestCatalogAppsWithLogRetention(t *testing.T) {
+	db := sqlitetest.New(t)
+	apiID, infraID := seedApps(t, db)
+	apps := NewCatalogApps(db)
+	ctx := context.Background()
+
+	got, err := apps.WithLogRetention(ctx)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("sin reglas: %#v %v", got, err)
+	}
+	exec(t, db, `UPDATE apps SET log_keep_deploys = 3 WHERE id = ?`, infraID)
+	exec(t, db, `UPDATE apps SET log_keep_days = 7 WHERE id = ?`, apiID)
+	s := exec(t, db, `INSERT INTO stages (project_id, slug, created_at) SELECT id, 'a', 0 FROM projects`)
+	exec(t, db, `INSERT INTO apps (stage_id, slug, kind, spec, log_keep_deploys, log_keep_days, config_changed_at, created_at)
+		VALUES (?, 'web', 'service', '{}', 2, 30, 0, 0)`, s)
+	exec(t, db, `INSERT INTO apps (stage_id, slug, kind, spec, config_changed_at, created_at)
+		VALUES (?, 'sin', 'service', '{}', 0, 0)`, s)
+
+	got, err = apps.WithLogRetention(ctx)
+	want := []service.LogRetention{
+		{Project: "p", Stage: "a", Slug: "web", KeepDeploys: 2, KeepDays: 30},
+		{Project: "p", Stage: "s", Slug: "api", KeepDeploys: 0, KeepDays: 7},
+		{Project: "p", Stage: "s", Slug: "infra", KeepDeploys: 3, KeepDays: 0},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got=%+v err=%v\nwant=%+v", got, err, want)
+	}
+}

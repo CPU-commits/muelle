@@ -16,6 +16,15 @@ export const routeListDtoSchema = z.object({ routes: z.array(routeDtoSchema) })
 export type RouteDto = z.infer<typeof routeDtoSchema>
 export type RouteListDto = z.infer<typeof routeListDtoSchema>
 
+// Las rutas entrantes de una app (`GET {app}/incoming-routes`, contrato §3.2): las reglas de
+// los dominios de OTRAS apps cuyo destino es esta, con el hostname del dominio; `app` es la
+// dueña del dominio. Ordenadas por hostname y prefijo; `[]` sin ninguna.
+export const incomingRouteDtoSchema = routeDtoSchema.extend({ hostname: z.string().min(1) })
+
+export const incomingRouteListDtoSchema = z.object({ routes: z.array(incomingRouteDtoSchema) })
+
+export type IncomingRouteListDto = z.infer<typeof incomingRouteListDtoSchema>
+
 /** Cuerpo de `PUT …/routes`: todas las reglas que quedan (`[]` las borra). */
 export interface ReplaceRoutesPayload {
 	routes: RouteDto[]

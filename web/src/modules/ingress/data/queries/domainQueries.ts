@@ -9,6 +9,7 @@ import {
 	type DomainRoute,
 	type Hostname,
 	hasProvisioning,
+	type IncomingRoute,
 	hasWaitingDns,
 	panelCertificateIssuing,
 	proxySettling,
@@ -29,6 +30,15 @@ export const ingressKeys = {
 		app.app,
 		'routes',
 		hostname,
+	],
+	/** Las rutas entrantes de todas las apps: cualquier cambio de reglas puede tocarlas. */
+	allIncomingRoutes: ['ingress', 'incoming-routes'] as QueryKey,
+	incomingRoutes: (app: AppRef): QueryKey => [
+		'ingress',
+		'incoming-routes',
+		app.project,
+		app.stage,
+		app.app,
 	],
 }
 
@@ -179,9 +189,13 @@ export function removeDomainMutation(client: QueryClient) {
 			client.setQueryData<readonly AppDomain[]>(ingressKeys.domains(ref.app), (current) =>
 				current?.filter((domain) => domain.hostname !== ref.hostname),
 			)
-			// Sus reglas se borraron con él: si se vuelve a agregar, no aparecen las viejas.
+			// Sus reglas se borraron con él: si se vuelve a agregar, no aparecen las viejas. Y
+			// dejan de ser rutas entrantes de las apps a las que iban.
 			client.removeQueries({ queryKey: ingressKeys.routes(ref.app, ref.hostname) })
-			return refreshAfterChange(client, ref.app)
+			return Promise.all([
+				refreshAfterChange(client, ref.app),
+				client.invalidateQueries({ queryKey: ingressKeys.allIncomingRoutes }),
+			]).then(() => undefined)
 		},
 	}
 }
@@ -209,16 +223,29 @@ export function domainRoutesQuery(app: AppRef, hostname: Hostname) {
 	})
 }
 
+/** Las reglas de dominios de otras apps que van a esta app ("Rutas entrantes"). */
+export function incomingRoutesQuery(app: AppRef) {
+	return queryOptions<readonly IncomingRoute[]>({
+		queryKey: ingressKeys.incomingRoutes(app),
+		queryFn: ({ signal }) => ingressUseCases.listIncomingRoutes(app, signal),
+		staleTime: 10_000,
+	})
+}
+
 /**
  * Guardar las rutas reemplaza todas: el cache queda con las que devolvió el backend. Cambian
- * la configuración de Caddy, así que el estado del proxy se pide de nuevo.
+ * la configuración de Caddy, así que el estado del proxy se pide de nuevo, y las rutas
+ * entrantes de las apps destino (las de antes y las de ahora: se marcan viejas todas).
  */
 export function replaceDomainRoutesMutation(client: QueryClient) {
 	return {
 		mutationFn: (input: ReplaceDomainRoutesInput) => ingressUseCases.replaceDomainRoutes(input),
 		onSuccess: (routes: readonly DomainRoute[], input: ReplaceDomainRoutesInput) => {
 			client.setQueryData(ingressKeys.routes(input.app, input.hostname), routes)
-			return client.invalidateQueries({ queryKey: ingressKeys.proxy })
+			return Promise.all([
+				client.invalidateQueries({ queryKey: ingressKeys.proxy }),
+				client.invalidateQueries({ queryKey: ingressKeys.allIncomingRoutes }),
+			]).then(() => undefined)
 		},
 	}
 }

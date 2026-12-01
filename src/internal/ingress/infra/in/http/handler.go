@@ -17,6 +17,7 @@ type UseCases struct {
 
 	ListDomainRoutes    *usecases.ListDomainRoutes
 	ReplaceDomainRoutes *usecases.ReplaceDomainRoutes
+	IncomingRoutes      *usecases.ListIncomingRoutes
 }
 
 type handler struct {
@@ -28,9 +29,10 @@ type handler struct {
 const appPath = "/api/v1/projects/{p}/stages/{s}/apps/{a}"
 
 // Register registra los errores y las rutas de ingress (contrato §3): GET
-// /api/v1/proxy y los dominios de una app y sus reglas de ruta (§3.2), solo
-// con sesión, salvo GET {app}/domains y GET {app}/domains/{hostname}/routes,
-// que también leen con un token en su alcance (§8.1, D12 del diseño del MCP).
+// /api/v1/proxy, los dominios de una app y sus reglas de ruta, y las reglas
+// entrantes de la app (§3.2), solo con sesión, salvo GET {app}/domains y GET
+// {app}/domains/{hostname}/routes, que también leen con un token en su
+// alcance (§8.1, D12 del diseño del MCP).
 func Register(k *utils.Kit, uc UseCases) {
 	RegisterErrors(k)
 	h := &handler{k: k, uc: uc}
@@ -43,4 +45,6 @@ func Register(k *utils.Kit, uc UseCases) {
 	k.Handle("POST "+appPath+"/domains/{hostname}/retry", utils.AccessSession, h.retryDomain)
 	k.Handle("GET "+appPath+"/domains/{hostname}/routes", utils.AccessToken, h.listDomainRoutes)
 	k.Handle("PUT "+appPath+"/domains/{hostname}/routes", utils.AccessSession, h.replaceDomainRoutes)
+	// Nombra los dominios de otras apps: un token no la lee (403 token_not_allowed).
+	k.Handle("GET "+appPath+"/incoming-routes", utils.AccessSession, h.listIncomingRoutes)
 }

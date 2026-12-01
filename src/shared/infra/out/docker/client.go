@@ -2,6 +2,8 @@ package docker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -233,6 +235,12 @@ func toTask(t swarm.Task) Task {
 	}
 	if cs := t.Spec.ContainerSpec; cs != nil {
 		out.Image = cs.Image
+	}
+	// encoding/json ordena las claves de los mapas: el mismo spec da siempre
+	// el mismo JSON.
+	if raw, err := json.Marshal(t.Spec); err == nil {
+		sum := sha256.Sum256(raw)
+		out.SpecHash = hex.EncodeToString(sum[:])
 	}
 	return out
 }

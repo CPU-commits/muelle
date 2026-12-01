@@ -86,7 +86,7 @@ func (d *Docker) Tasks(ctx context.Context, serviceID string) ([]service.SwarmTa
 		out[i] = service.SwarmTask{
 			ID: t.ID, ServiceID: t.ServiceID, NodeID: t.NodeID, Slot: t.Slot,
 			State: t.State, DesiredState: t.DesiredState, Err: t.Err, ContainerID: t.ContainerID,
-			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+			Version: t.SpecHash, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		}
 	}
 	// De la más nueva a la más vieja, sin depender del orden del daemon.
@@ -171,6 +171,10 @@ func (d *Docker) ContainerStats(ctx context.Context, containerID string) (servic
 		return service.Stats{}, swarmErr(err)
 	}
 	return service.Stats{CPUPercent: s.CPUPercent, MemoryBytes: s.MemoryBytes}, nil
+}
+
+func (d *Docker) RemoveContainer(ctx context.Context, containerID string) error {
+	return swarmErr(d.docker.RemoveContainer(ctx, containerID, false))
 }
 
 func swarmErr(err error) error {

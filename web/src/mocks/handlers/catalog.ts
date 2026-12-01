@@ -70,6 +70,12 @@ function checkTimeout(value: unknown): number {
 	return value
 }
 
+// `entity.ValidateLogKeepDeploys` / `ValidateLogKeepDays`: de 0 a `max`, 0 es "sin límite".
+function checkRetention(field: string, value: unknown, max: number): number {
+	if (!intIn(value, 0, max)) throw new Invalid(field, `debe estar entre 0 y ${String(max)}`)
+	return value
+}
+
 function checkCompose(value: unknown): string {
 	if (typeof value !== 'string' || value.trim() === '') {
 		throw new Invalid('compose_yaml', 'es obligatorio')
@@ -340,6 +346,8 @@ function appOutput(app: MockApp) {
 		kind: app.kind,
 		...(app.kind === 'service' ? { spec: app.spec } : { compose_yaml: app.compose_yaml }),
 		deploy_timeout_s: app.deploy_timeout_s,
+		log_retention_deploys: app.log_retention_deploys ?? 0,
+		log_retention_days: app.log_retention_days ?? 0,
 		config_changed_at: app.config_changed_at,
 		last_deployed_at: lastDeployed,
 		pending_changes: pending,
@@ -560,7 +568,13 @@ export const catalogHandlers: RequestHandler[] = [
 	http.patch<Params>(app, async ({ params, request }) => {
 		const denied = requireSession()
 		if (denied) return denied
-		const body = await readBody(request, ['spec', 'compose_yaml', 'deploy_timeout_s'])
+		const body = await readBody(request, [
+			'spec',
+			'compose_yaml',
+			'deploy_timeout_s',
+			'log_retention_deploys',
+			'log_retention_days',
+		])
 		if (body instanceof Response) return body
 		try {
 			const spec = body.spec === undefined || body.spec === null ? null : checkSpec(body.spec)
@@ -568,6 +582,15 @@ export const catalogHandlers: RequestHandler[] = [
 				body.compose_yaml === undefined ? null : checkCompose(body.compose_yaml)
 			const timeout =
 				body.deploy_timeout_s === undefined ? null : checkTimeout(body.deploy_timeout_s)
+			// Las dos se validan antes de guardar: una fuera de rango no cambia ninguna.
+			const keepDeploys =
+				body.log_retention_deploys === undefined
+					? null
+					: checkRetention('log_retention_deploys', body.log_retention_deploys, 100)
+			const keepDays =
+				body.log_retention_days === undefined
+					? null
+					: checkRetention('log_retention_days', body.log_retention_days, 365)
 			const found = catalogDb.findApp(params.p, params.s, params.a)
 			if (!found) return notFound()
 			if (
@@ -580,7 +603,11 @@ export const catalogHandlers: RequestHandler[] = [
 			if (spec) found.spec = spec
 			if (composeYaml !== null) found.compose_yaml = composeYaml
 			if (spec || composeYaml !== null) found.config_changed_at = new Date().toISOString()
+			// El timeout y la retención no son cambios de configuración: no mueven
+			// `config_changed_at` (contrato §2.13).
 			if (timeout !== null) found.deploy_timeout_s = timeout
+			if (keepDeploys !== null) found.log_retention_deploys = keepDeploys
+			if (keepDays !== null) found.log_retention_days = keepDays
 			catalogDb.save()
 			return HttpResponse.json(appOutput(found))
 		} catch (error) {

@@ -45,6 +45,12 @@ export interface MockApp {
 	spec?: MockSpec
 	compose_yaml?: string
 	deploy_timeout_s: number
+	/**
+	 * La retención de logs (contrato §2.13). Sin la clave, 0 ("sin límite"): una app nueva, o
+	 * una guardada en `sessionStorage` antes de que el mock la tuviera.
+	 */
+	log_retention_deploys?: number
+	log_retention_days?: number
 	config_changed_at: string
 	last_deployed_at: string | null
 	created_at: string

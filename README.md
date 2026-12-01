@@ -16,6 +16,7 @@ muelle es un PaaS self-hosted y liviano. Despliega imágenes que ya construiste 
 - **Proyectos → stages → apps**, cada stage en su propia red.
 - **Variables y secretos** por stage y por app, cifrados y enmascarados en los logs.
 - **Deploys sin corte**, con log en vivo, historial y rollback. Si la versión nueva no pasa el healthcheck, la anterior sigue sirviendo.
+- **Logs de los servicios en vivo**, del deploy actual o de todos, con retención por app (en su Configuración, sin deploy): los últimos N deploys, X días, o las dos.
 - **Dominios con HTTPS:** crea el registro DNS en Cloudflare y saca el certificado de Let's Encrypt, o, si lo activas, uno de Cloudflare Origin CA.
 - **Imágenes privadas** de cualquier registry (GHCR, Docker Hub…), con sus credenciales cifradas.
 - **Panel web** con varios usuarios, 2FA, IPs permitidas, auditoría y backup diario.
@@ -58,6 +59,8 @@ No construye imágenes, no publica puertos TCP y no respalda tus bases de datos.
 - `/webhooksx` y cualquier otra ruta van a `backend`.
 
 Si coinciden varias reglas, gana el prefijo más largo. Las reglas se editan en el panel (Dominios → Rutas) o con `PUT …/domains/{hostname}/routes`. Una app que es destino de una regla no se puede borrar.
+
+En el panel, la tarjeta del dominio separa el destino por defecto (`/ → backend:3000`) de las reglas que derivan a otras apps, cada una con un link a su app. La app destino ve esas reglas en Dominios → **Rutas entrantes**, de solo lectura, con la app donde se configuraron y un link para editarlas ahí (`GET …/apps/{a}/incoming-routes`, solo con sesión).
 
 **Seguridad.** muelle tiene `docker.sock`, que equivale a ser root en el host, así que:
 - los secretos van cifrados con AES-256-GCM, y la clave maestra vive solo en un secreto de Swarm;

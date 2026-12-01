@@ -19,6 +19,7 @@
 	import { formatTarget } from '../../../domain'
 	import { DomainCard } from '../../components/domainCard'
 	import { DomainRoutes } from '../../features/domainRoutes'
+	import { IncomingRoutes } from '../../features/incomingRoutes'
 	import { ingressErrorMessage } from '../../components/labels/domainLabels'
 	import { type DomainsProps, DomainsViewModel } from './Domains.viewModel.svelte.ts'
 	import {
@@ -195,6 +196,9 @@
 				{/each}
 			</ul>
 		{/if}
+
+		<!-- Las reglas de dominios de otras apps que vienen a esta: también sin dominios propios. -->
+		<IncomingRoutes {...vm.ref} />
 
 		<p class={footnote}>{m.ingress_footnote()}</p>
 	{/if}

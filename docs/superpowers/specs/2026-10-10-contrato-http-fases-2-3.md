@@ -85,7 +85,7 @@ Los streams (`…/log/stream` y `…/logs`) son `text/event-stream`:
 | `POST/GET {app}/deploys`, `GET {app}/deploys/{id}`, `…/log`, `…/log/stream`, `POST {app}/rollback` | `deploy` | 2 |
 | `GET {app}/status`, `GET {app}/logs` | `deploy` (tiene el cliente de Docker de los servicios) | 2 |
 | `/registries` | `deploy` (son las credenciales de las imágenes) | 2 |
-| `GET/POST {app}/domains`, `PATCH/DELETE {app}/domains/{hostname}`, `POST …/adopt`, `POST …/retry`, `GET/PUT …/routes` | `ingress` | 3 |
+| `GET/POST {app}/domains`, `PATCH/DELETE {app}/domains/{hostname}`, `POST …/adopt`, `POST …/retry`, `GET/PUT …/routes`, `GET {app}/incoming-routes` | `ingress` | 3 |
 | `GET /proxy` | `ingress` | 3 |
 | `GET/PATCH /settings` (claves del proxy y el DNS) | `admin`, con el aviso a `ingress` | ya está (etapa de contratos) |
 | `POST /api/v1/mcp` (§8) | `cmd/mcp` (el servidor y el kit de herramientas) y el `infra/in/mcp` de `catalog`, `secrets`, `deploy` e `ingress` (las herramientas de cada uno) | MCP |
@@ -141,6 +141,8 @@ Los módulos no se importan (§4.1 regla 1): cada uno declara su interfaz en su 
 4. Queda con un worker por app hasta que `ctx` se cancela. Un worker sin nada que hacer termina, y el próximo deploy de su app lo vuelve a crear.
 
 Un `docker stack deploy` cortado por el apagado se resuelve en el próximo arranque, por el paso 2: el apagado nunca cierra un deploy, lo deja `running`.
+
+**`deploy`** también tiene el job `"retención de logs"`, cada hora y al arrancar: borra los contenedores detenidos de las tareas viejas de las apps con retención de logs, y con ellos sus logs (§2.9, §2.13). Solo los del nodo local. Con Docker caído falla, y lo reintenta en una hora.
 
 **`ingress`** (Fase 3, hecho):
 - El job `"proxy"`, cada 5 min y al arrancar, en este orden (con el proxy deshabilitado no hace nada, §3.4):
@@ -449,7 +451,7 @@ El panel lee los valores de cada tarea (suma el CPU y promedia la RAM de las que
 
 **Errores:** `404 not_found` si la app no existe; `503 docker_unavailable`.
 
-### 2.9 `GET {app}/logs?service=<s>&tail=<n>|since=<t>&follow=1` → `text/event-stream` · token
+### 2.9 `GET {app}/logs?service=<s>&tail=<n>|since=<t>&follow=1&deploy=current` → `text/event-stream` · token
 
 Los logs de un servicio, en vivo. No se guarda nada (§10).
 
@@ -461,6 +463,7 @@ Los logs de un servicio, en vivo. No se guarda nada (§10).
 | `tail` | De 0 a 5000; 200 por defecto. Otro valor: `422 invalid` con `tail: …` |
 | `since` | Una fecha RFC 3339 (el panel manda milisegundos: `2026-10-10T14:31:40.118Z`). Reemplaza a `tail`: si vienen los dos, manda `since` y `tail` no se mira. Se mandan las líneas escritas desde `since`, **inclusive** (la hora de Docker, con nanosegundos, ≥ `since`), hasta las últimas 5000 (`LogOptions{Since: since, Tail: 5000}`). Si no es una fecha: `422 invalid` con `since: …` |
 | `follow` | `1` deja el stream abierto. Si no viene, viene vacío o es `0`, manda las líneas de `tail` (o de `since`), un `end` y cierra. Otro valor: `422 invalid` con `follow: …` |
+| `deploy` | `current` deja solo las líneas de la versión actual de las tareas (ver abajo). Si no viene o viene vacío, las de todas las tareas que Swarm guarda, también las de deploys anteriores. Otro valor: `422 invalid` con `deploy: tiene que ser current` |
 
 El orden de los errores: primero la app (`404`), después la query (`422`, en el orden de la tabla) y al final el servicio en Swarm (`404`, `503`).
 
@@ -469,6 +472,19 @@ El orden de los errores: primero la app (`404`), después la query (`422`, en el
 2. Se busca con `InspectService(naming.Service(p, s, a, service))`. Ese nombre lleva `_`, así que nunca es un id ni un prefijo de id (los de Swarm son `[a-z0-9]`).
 3. El servicio tiene que llevar todas las etiquetas de `naming.AppLabels(p, s, a)`. Si no existe, o no las lleva (uno con ese nombre que no creó muelle): `404 not_found`.
 4. `ServiceLogs` recibe el `ID` que devolvió la búsqueda.
+
+**La retención de logs.** Swarm guarda hasta 5 tareas viejas por slot, y el contenedor detenido de cada una guarda su log: sin `deploy`, salen también sus líneas. El job "retención de logs" de deploy (cada hora, §1.2) borra esos contenedores según la retención de la app (`log_retention_deploys` y `log_retention_days`, §2.13), y con ellos sus líneas. En cada servicio de una app con alguna regla, borra el contenedor de una tarea si:
+1. es del nodo local (el de otro nodo no se puede borrar desde ahí: su log queda hasta que Swarm descarta la tarea);
+2. Swarm la dio de baja (`DesiredState` `shutdown` o `remove`): nunca una que quiere corriendo ni una que prepara para correr (`ready`);
+3. ya terminó (`State` `complete`, `failed`, `shutdown`, `rejected`, `orphaned` o `remove`): una que Swarm todavía está deteniendo tiene el contenedor corriendo;
+4. y no cumple alguna de las dos reglas: su versión (ver `deploy=current`, abajo) no está entre las últimas N versiones del servicio, o se detuvo (`UpdatedAt`) hace más de X días (justo X días todavía queda). Las versiones se ordenan de la más nueva a la más vieja por la tarea más nueva de cada una, contadas entre todas las tareas del servicio (la actual es una). Los reinicios de un deploy son una sola versión, y un deploy que no cambió nada no crea tareas ni cuenta. La versión de las tareas que Swarm quiere corriendo siempre se conserva, aunque haya una más nueva que falló. Una tarea sin versión nunca sale por esta regla.
+
+Borra sin `force`. Un contenedor que ya no está (lo borró una corrida anterior: Swarm guarda la tarea) no es un error. Si el de una tarea no se puede borrar (por ejemplo, porque sigue corriendo), esa tarea se salta y siguen las demás; el error queda en el log de muelle. Un error en una app no frena a las demás. Con Docker caído, el job falla y lo reintenta en una hora. Si borró alguno, queda en el log de muelle: `logs purgados contenedores=N`.
+
+**`deploy=current`.** Los contenedores no llevan la etiqueta `muelle.deploy` (está solo en el servicio), así que el deploy de una tarea se mide por su **versión**: la configuración del contenedor de la tarea (su spec de Swarm: imagen, comando, entorno, etiquetas, recursos…), como el sha256 de su JSON. Las tareas de un deploy la comparten, también los reinicios después de un crash; un deploy que cambia el contenedor crea tareas con otra, y un deploy que no cambió nada no crea tareas (sigue el mismo contenedor). Un rollback de Swarm crea tareas nuevas con la versión anterior.
+1. Las versiones actuales son las de las tareas que Swarm quiere corriendo (`DesiredState` `running`) al abrir. Si no hay ninguna, no se filtra (como sin `deploy`).
+2. El log empieza cuando se creó la primera tarea de esas versiones. Sin `since`: `LogOptions{Since: esa hora, Tail: tail}`, así llegan las últimas `tail` desde ahí. Con `since`, manda la más tardía de las dos (y `Tail: 5000`, como siempre con `since`).
+3. Salen solo las líneas de las tareas de esas versiones y las de las tareas que aparecen después de abrir: un deploy durante un stream con `follow` sigue saliendo, y una línea que una tarea de otra versión escribe mientras se apaga no sale. Una tarea que no estaba al abrir se busca una vez (la misma búsqueda que para `task`); si no aparece, sus líneas no salen. Tampoco sale un pedazo de una línea larga que llegó sin su línea: no se sabe de qué tarea es.
 
 **Los eventos:**
 
@@ -488,7 +504,7 @@ data: eof
   - `line` va sin el `\n` final, cortada a 16 KiB con `…` (el corte respeta UTF-8; un byte inválido sale como U+FFFD).
 - **Enmascarado:** como el log del deploy (§2.5), con los valores secretos de la app y del stage, y con los pedazos de una línea larga unidos antes. Es una defensa extra: las apps a veces imprimen su configuración.
 - **`end`:** se termina el log (el servicio se borró, o no había `follow`): `data: eof`. A la hora (§0.3): `data: timeout`. El servidor cierra después. Si el log de Docker se corta por otra causa, el stream se cierra sin `end`, y el panel reconecta con `since`.
-- **Reconectar:** el panel vuelve a abrir el stream con `since` = el `time` de la última línea que recibió (`{service, since, follow: 1}`; si además manda `tail`, no se mira): al cortarse el stream, y al volver a una pestaña que estuvo oculta más de 30 s. Como `since` es inclusivo y `time` está truncado, vuelven a llegar las líneas de ese milisegundo, la última incluida, y el panel descarta las que ya tenía (por tarea, stream y texto). Así no se pierde ninguna: con `time` redondeado hacia arriba, o un `since` exclusivo, se perderían las de ese milisegundo que no alcanzaron a llegar. Sin `since`, cada reconexión repetiría las últimas 200.
+- **Reconectar:** el panel vuelve a abrir el stream con `since` = el `time` de la última línea que recibió (`{service, since, follow: 1}`; si además manda `tail`, no se mira), con el mismo `deploy` que tenía el stream: al cortarse el stream, y al volver a una pestaña que estuvo oculta más de 30 s. Como `since` es inclusivo y `time` está truncado, vuelven a llegar las líneas de ese milisegundo, la última incluida, y el panel descarta las que ya tenía (por tarea, stream y texto). Así no se pierde ninguna: con `time` redondeado hacia arriba, o un `since` exclusivo, se perderían las de ese milisegundo que no alcanzaron a llegar. Sin `since`, cada reconexión repetiría las últimas 200.
 
 **Errores antes de abrir:** `404`, `422` y `503 docker_unavailable`.
 
@@ -577,6 +593,19 @@ Es solo lectura: viene de la configuración guardada, no de Swarm.
 
 **Al guardar un compose** (`POST`/`PATCH` de la app), catalog lo valida con `shared/domain/compose` (§6.3 del diseño): `422 invalid` con `compose_yaml: …`. Además, ningún servicio puede llamarse como otro servicio del stage (§5.2 regla 2 del diseño): `compose_yaml: el servicio "web" ya existe en la app "front" del stage…`. Y una app de formulario nueva no puede tener el slug de un servicio de una app compose del stage: `slug: …`.
 
+### 2.13 La retención de logs de una app (catalog)
+
+`GET {app}`, `GET …/apps` y la respuesta de `PATCH {app}` suman dos enteros:
+
+| Campo | Qué |
+|---|---|
+| `log_retention_deploys` | Conserva los logs de las últimas N versiones de cada servicio (§2.9): cada deploy que cambió el contenedor es una; uno que no cambió nada no cuenta, y los reinicios son de la misma. De 0 a 100; 0 es "sin límite" |
+| `log_retention_days` | Borra los logs de las tareas que se detuvieron hace más de X días. De 0 a 365; 0 es "sin límite" |
+
+Se borra lo que no cumpla cualquiera de las dos; con las dos en 0 (por defecto, también en las apps que ya había) no se borra nada. Lo aplica el job "retención de logs" (§2.9).
+
+`PATCH {app}` (solo con sesión, como el resto del cuerpo) acepta los dos, cada uno opcional: el que falta no cambia. Fuera de rango: `422 invalid` con `log_retention_deploys: debe estar entre 0 y 100` o `log_retention_days: debe estar entre 0 y 365`, y no cambia ninguno. Como `deploy_timeout_s`, no es un cambio de configuración: no mueve `config_changed_at` ni deja cambios pendientes. Se audita en `app.update` con `fields` (`["log_retention_deploys","log_retention_days"]`). `POST …/apps` no los acepta (JSON estricto, `400 invalid_json`): una app nace sin límite. Las herramientas MCP (`get_app`, `list_apps`) no los muestran.
+
 ## 3. Dominios y proxy (Fase 3, módulo `ingress`) · sesión
 
 Ningún endpoint de esta sección acepta tokens (§10.1), salvo `GET {app}/domains` y `GET {app}/domains/{hostname}/routes` (§3.2), que un token lee en las apps de su alcance, de lectura, con la misma respuesta que una sesión (§8.1). Lo que escribe en un dominio, y `GET /proxy`, siguen siendo de sesión: el estado del proxy puede nombrar los hosts de otros proyectos.
@@ -653,6 +682,7 @@ Ningún endpoint de esta sección acepta tokens (§10.1), salvo `GET {app}/domai
 | `POST {app}/domains/{hostname}/retry` | sin cuerpo (o `{}`) | `200 dominio` |
 | `GET {app}/domains/{hostname}/routes` · token | — | `200 {"routes": [regla]}`, ordenadas por `path_prefix`. Un token, solo dentro de su alcance (§8.1) |
 | `PUT {app}/domains/{hostname}/routes` | `{"routes": [regla]}`: reemplaza todas; `[]` las borra | `200 {"routes": [regla]}` |
+| `GET {app}/incoming-routes` | — | `200 {"routes": [regla entrante]}`, ordenadas por `hostname` y después por `path_prefix` (ver "Rutas entrantes") |
 
 `{hostname}` va url-encoded y tiene que pertenecer a esa app. Si no: `404 not_found`, aunque exista en otra. En `adopt` y `retry`, un cuerpo que no es vacío ni `{}` es `400 invalid_json`, como en el rollback (§2.7).
 
@@ -724,6 +754,21 @@ Un dominio puede repartir sus rutas entre apps del mismo stage. Cada regla es `p
 - `target_service` y `target_port`: las mismas reglas que el destino del dominio. En una app de formulario, el servicio es el slug de la app.
 
 - **Auditoría:** `domain.create`, `domain.update`, `domain.delete`, `domain.adopt`, `domain.retry` y `domain.routes` (un `PUT …/routes` que cambió algo), con target `domain:<hostname>` y details `{"app": "<p>/<s>/<a>"}`.
+
+#### Rutas entrantes
+
+`GET {app}/incoming-routes` lista las reglas de ruta de los dominios de **otras apps** cuyo destino es esta app, para que el panel las muestre en "Rutas entrantes" (solo lectura). Las reglas de los dominios propios de la app no salen: ya están en `GET {app}/domains/{hostname}/routes`.
+
+```json
+{ "routes": [
+  { "hostname": "api.aumi.cl", "app": "backend", "path_prefix": "/webhooks", "target_service": "extractor", "target_port": 8080 }
+] }
+```
+
+- **`app`** es el slug de la app dueña del dominio, donde se edita la regla (`PUT {app}/domains/{hostname}/routes` de esa app). Es del mismo proyecto y stage, como toda regla.
+- **Orden:** por `hostname` y, en cada uno, por `path_prefix`. Sin reglas entrantes, `{"routes": []}` (nunca `null`).
+- **Solo con sesión:** nombra dominios de otras apps, así que un token recibe `403 token_not_allowed`, aunque la app esté en su alcance.
+- Una app que no existe: `404 not_found`. No audita ni toca Caddy.
 
 ### 3.3 `GET /proxy` → 200 · sesión
 
@@ -1357,7 +1402,8 @@ Mientras no haya una versión publicada, `0002_deploy.sql` y `0003_ingress.sql` 
 - **0005** (lo pidió el panel): `deploys.routes_warning` (§2.1), 0 o 1. Los deploys que ya había quedan con 1 si son `succeeded` y su log trae la advertencia del paso 7 (§2.11). La migración solo tiene el texto, así que se equivoca en dos casos, los dos raros: uno anterior a la 0005 cuya advertencia no entró en el log (el tope de 256 KB, §2.5) queda con 0, y uno que muelle retomó después de reiniciarse (§1.2), cuyo paso 7 falló la primera vez y anduvo la segunda, queda con 1 aunque Caddy ya tenga sus rutas (su log trae la advertencia y después `rutas de Caddy actualizadas`). Los deploys nuevos guardan el resultado del paso 7 (§2.1). Es nueva, y no un cambio a `0002_deploy.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene deploys.
 - **0006** (los certificados de Cloudflare, §3.7): `origin_ca_certs` (los certificados de Origin CA que emitió muelle, con la clave cifrada con la AAD `origin_ca_certs:private_key:<id>` y su estado, `active` o `retired`) y `origin_ca_hosts` (lo que vio en Cloudflare de cada hostname, y la última falla con su reintento). Es nueva, y no un cambio a `0003_ingress.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene dominios.
 - **0007** (MCP, §8.1): `api_tokens` con `project_id` opcional (`NULL` es "todos los proyectos"), `read_only` y `all_projects`, con dos `CHECK`: sin proyecto si y solo si es de todos los proyectos, y uno de todos los proyectos es de solo lectura y no tiene stage. SQLite no le quita el `NOT NULL` a una columna, así que la tabla se reconstruye y conserva su secuencia de `AUTOINCREMENT` (un id borrado no vuelve). Los tokens que ya había quedan con `read_only = 0` y `all_projects = 0`. Es nueva, y no un cambio a `0001_init.sql`, por lo mismo que la 0004. Entra a `main` después de la 0006: el runner solo aplica las versiones mayores que la última aplicada, y una base que corrió la 0007 nunca aplicaría una 0006 que llega después. La próxima migración nueva es la 0008.
-- **0008** (reglas de ruta, §3.2): `domain_routes`, con `domain_id` en cascada (borrar el dominio borra sus reglas), `app_id` con `ON DELETE RESTRICT` (una app que es destino de una regla no se borra, `409 not_empty`) y `UNIQUE (domain_id, path_prefix)`. Es nueva, por lo mismo que la 0006. La próxima migración nueva es la 0009.
+- **0008** (reglas de ruta, §3.2): `domain_routes`, con `domain_id` en cascada (borrar el dominio borra sus reglas), `app_id` con `ON DELETE RESTRICT` (una app que es destino de una regla no se borra, `409 not_empty`) y `UNIQUE (domain_id, path_prefix)`. Es nueva, por lo mismo que la 0006. La siguiente fue la 0009.
+- **0009** (la retención de logs, §2.13): `apps.log_keep_deploys` (de 0 a 100) y `apps.log_keep_days` (de 0 a 365), `NOT NULL DEFAULT 0` con su `CHECK`. Las apps que ya había quedan con 0 y 0: sin límite, como antes. Es nueva, y no un cambio a `0001_init.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene apps. La próxima migración nueva es la 0010.
 
 ## 7. Diferencias con lo que supuso el panel
 
@@ -1541,6 +1587,8 @@ Los campos que sume el dominio después también los lee un token, salvo que la 
 
 **Las reglas de ruta** (§3.2) siguen la misma regla: `GET {app}/domains/{hostname}/routes` lo lee un token dentro de su alcance, con la misma respuesta que una sesión, y `PUT …/routes` es de sesión (`403 token_not_allowed`).
 
+`GET {app}/incoming-routes` (§3.2) no: nombra dominios de otras apps, y es de sesión (`403 token_not_allowed`).
+
 **La matriz REST**, con el proyecto `p1` (stages `s1` y `s2`) y otro proyecto `p2`:
 
 | Endpoint `· token` ↓ · token → | `p1` | `p1/s1` | `p1`, solo lectura | `p1/s1`, solo lectura | todos los proyectos |
@@ -1554,7 +1602,7 @@ Los campos que sume el dominio después también los lee un token, salvo que la 
 | Escritura en `p1/s2` | ✓ | `out_of_scope` | `read_only_token` | `read_only_token` | `read_only_token` |
 | Escritura en `p2` | `out_of_scope` | `out_of_scope` | `read_only_token` | `read_only_token` | `read_only_token` |
 
-Los endpoints de sesión (`GET /projects`, `/tokens`, `/registries`, `/settings`, `/audit`, `/proxy`, los dominios salvo su `GET`…) responden `403 token_not_allowed` a todo token, como hoy.
+Los endpoints de sesión (`GET /projects`, `/tokens`, `/registries`, `/settings`, `/audit`, `/proxy`, `GET {app}/incoming-routes`, los dominios salvo su `GET`…) responden `403 token_not_allowed` a todo token, como hoy.
 
 ### 8.2 `POST /api/v1/mcp` · mcp
 

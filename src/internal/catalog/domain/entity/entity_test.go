@@ -214,3 +214,39 @@ func TestPendingChanges(t *testing.T) {
 		t.Error("config posterior al deploy es pendiente")
 	}
 }
+
+// La retención de logs (contrato §2.9): deploys entre 0 y 100, días entre 0
+// y 365, 0 es "sin límite". No cuenta como cambio de configuración, y un
+// valor inválido no cambia ninguno de los dos.
+func TestAppLogRetention(t *testing.T) {
+	a, _ := NewServiceApp(Stage{ID: 3, ProjectSlug: "p", Slug: "s"}, "api", specOf(t, "x"), 0, t0)
+	if a.LogKeepDeploys != 0 || a.LogKeepDays != 0 {
+		t.Fatalf("una app nueva no tiene límite: %+v", a)
+	}
+	for _, c := range []struct{ deploys, days int }{{0, 0}, {100, 365}, {3, 0}, {0, 7}, {1, 1}} {
+		if err := a.SetLogRetention(c.deploys, c.days); err != nil || a.LogKeepDeploys != c.deploys || a.LogKeepDays != c.days {
+			t.Fatalf("SetLogRetention(%d, %d): a=%+v err=%v", c.deploys, c.days, a, err)
+		}
+		if !a.ConfigChangedAt.Equal(t0) {
+			t.Fatalf("la retención no es un cambio de configuración: %v", a.ConfigChangedAt)
+		}
+	}
+	for _, c := range []struct {
+		deploys, days int
+		field, msg    string
+	}{
+		{101, 0, "log_retention_deploys", "log_retention_deploys: debe estar entre 0 y 100"},
+		{-1, 0, "log_retention_deploys", "log_retention_deploys: debe estar entre 0 y 100"},
+		{0, 366, "log_retention_days", "log_retention_days: debe estar entre 0 y 365"},
+		{0, -1, "log_retention_days", "log_retention_days: debe estar entre 0 y 365"},
+	} {
+		err := a.SetLogRetention(c.deploys, c.days)
+		wantInvalid(t, err, c.field)
+		if err.Error() != c.msg {
+			t.Fatalf("SetLogRetention(%d, %d) = %q, esperaba %q", c.deploys, c.days, err, c.msg)
+		}
+		if a.LogKeepDeploys != 1 || a.LogKeepDays != 1 {
+			t.Fatalf("un valor inválido no debe aplicarse: %+v", a)
+		}
+	}
+}

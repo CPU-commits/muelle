@@ -26,7 +26,15 @@ interface AppBase {
 	readonly stage: StageSlug
 	readonly slug: AppSlug
 	readonly deployTimeoutSeconds: number
-	/** Cambia con el spec o el compose; el timeout no cuenta. */
+	/**
+	 * La retención de logs (contrato §2.13): conserva los logs de los últimos N deploys de
+	 * cada servicio y borra los de las tareas detenidas hace más de X días. 0 es "sin
+	 * límite"; se borra lo que no cumpla cualquiera de las dos. No es un cambio de
+	 * configuración: no deja cambios pendientes.
+	 */
+	readonly logRetentionDeploys: number
+	readonly logRetentionDays: number
+	/** Cambia con el spec o el compose; el timeout y la retención no cuentan. */
 	readonly configChangedAt: Date
 	/** `null` mientras no se desplegó nunca. */
 	readonly lastDeployedAt: Date | null

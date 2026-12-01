@@ -3,6 +3,7 @@ export type {
 	AppLogFilter,
 	AppLogLine,
 	AppLogsQuery,
+	LogDeployScope,
 	LogEndReason,
 	LogLevel,
 	ResumePoint,
@@ -11,7 +12,9 @@ export type {
 } from './entities/appLogs'
 export {
 	appendCapped,
+	DEFAULT_LOG_DEPLOY_SCOPE,
 	DEFAULT_LOG_TAIL,
+	LOG_DEPLOY_SCOPES,
 	LOG_TAILS,
 	lineKey,
 	logTasks,

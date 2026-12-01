@@ -2,7 +2,13 @@ import { getLocale } from '@/shared/ui/i18n'
 import { m } from '@/shared/ui/i18n/paraglide/messages'
 import type { StatusTone } from '@/shared/ui'
 import type { App as CatalogApp } from '@/modules/catalog'
-import type { AppHealth, Deploy, DeployStatus, DeployTrigger } from '../../../domain'
+import type {
+	AppHealth,
+	Deploy,
+	DeployStatus,
+	DeployTrigger,
+	LogDeployScope,
+} from '../../../domain'
 
 // Cómo se nombra y se colorea cada cosa del módulo en la vista. Las pantallas y los
 // features usan esto, nunca un switch propio.
@@ -74,6 +80,16 @@ export function triggerLabel(trigger: DeployTrigger): string {
 			return m.deploy_trigger_api()
 		case 'rollback':
 			return m.deploy_trigger_rollback()
+	}
+}
+
+/** El selector de deploys de Logs. */
+export function deployScopeLabel(scope: LogDeployScope): string {
+	switch (scope) {
+		case 'current':
+			return m.deploy_logs_deploy_current()
+		case 'all':
+			return m.deploy_logs_deploy_all()
 	}
 }
 

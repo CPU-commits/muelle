@@ -1,10 +1,26 @@
-import { type DomainRoute, type RouteField, routeFieldKey } from '../../domain'
-import type { ReplaceRoutesPayload, RouteListDto } from '../dtos/routeDto'
+import {
+	asHostname,
+	type DomainRoute,
+	type IncomingRoute,
+	type RouteField,
+	routeFieldKey,
+} from '../../domain'
+import type { IncomingRouteListDto, ReplaceRoutesPayload, RouteListDto } from '../dtos/routeDto'
 
 export function routesFromDto(dto: RouteListDto): DomainRoute[] {
 	return dto.routes.map((route) => ({
 		pathPrefix: route.path_prefix,
 		app: route.app,
+		service: route.target_service,
+		port: route.target_port,
+	}))
+}
+
+export function incomingRoutesFromDto(dto: IncomingRouteListDto): IncomingRoute[] {
+	return dto.routes.map((route) => ({
+		hostname: asHostname(route.hostname),
+		app: route.app,
+		pathPrefix: route.path_prefix,
 		service: route.target_service,
 		port: route.target_port,
 	}))

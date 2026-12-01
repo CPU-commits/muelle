@@ -289,3 +289,125 @@ func TestDeleteDomainDeletesRoutes(t *testing.T) {
 		t.Fatalf("quedaron reglas: %v %v", all, err)
 	}
 }
+
+// aumiFixture es ucFixture con el caso de Aumi en auditfy/staging: backend
+// (compose) tiene api.aumi.cl, con /connections y /webhooks hacia
+// extractor:8080 y /internal hacia su propio servicio worker:9000;
+// extractor (de formulario) tiene extractor.aumi.cl, con /self hacia sí
+// misma. Las reglas se guardan con el repositorio, sin pasar por PUT.
+func newAumiFixture(t *testing.T) *ucFixture {
+	t.Helper()
+	f := newUCFixture(t)
+	backend := ingresstest.App(t, f.db, "auditfy", "staging", "backend", "compose")
+	extractor := ingresstest.App(t, f.db, "auditfy", "staging", "extractor", "service")
+	f.putRoutes(t, backend, "api.aumi.cl", []entity.Route{
+		{AppID: extractor, PathPrefix: "/connections", TargetService: "extractor", TargetPort: 8080},
+		{AppID: extractor, PathPrefix: "/webhooks", TargetService: "extractor", TargetPort: 8080},
+		{AppID: backend, PathPrefix: "/internal", TargetService: "worker", TargetPort: 9000},
+	})
+	f.putRoutes(t, extractor, "extractor.aumi.cl", []entity.Route{
+		{AppID: extractor, PathPrefix: "/self", TargetService: "extractor", TargetPort: 8080},
+	})
+	return f
+}
+
+// putRoutes guarda el dominio host de la app appID (destino web:3000) con
+// las reglas rs.
+func (f *ucFixture) putRoutes(t *testing.T, appID int64, host string, rs []entity.Route) {
+	t.Helper()
+	ctx := context.Background()
+	d, err := entity.NewDomain(appID, host, "web", 3000, false, f.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.Create(ctx, &d); err != nil {
+		t.Fatal(err)
+	}
+	for i := range rs {
+		rs[i].DomainID = d.ID
+	}
+	if err := f.repo.ReplaceRoutes(ctx, d.ID, rs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func aumiRef(app string) dto.AppRef {
+	return dto.AppRef{Project: "auditfy", Stage: "staging", App: app}
+}
+
+// GET {app}/incoming-routes lista las reglas de los dominios de otras apps
+// que apuntan a la app, con el slug de la app dueña del dominio: extractor
+// ve las dos de api.aumi.cl de backend (no la /self de su propio dominio,
+// que ya está en su tarjeta); backend no ve la /internal de su dominio; una
+// app sin reglas entrantes es [] (nunca nil). No cambia nada.
+func TestListIncomingRoutes(t *testing.T) {
+	f := newAumiFixture(t)
+	ctx := context.Background()
+	before, err := f.repo.AllRoutes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loads := len(f.caddy.Loads())
+	uc := NewListIncomingRoutes(f.deps)
+
+	got, err := uc.Execute(ctx, aumiRef("extractor"))
+	want := dto.IncomingRoutesOutput{Routes: []dto.IncomingRouteOutput{
+		{Hostname: "api.aumi.cl", App: "backend", PathPrefix: "/connections", TargetService: "extractor", TargetPort: 8080},
+		{Hostname: "api.aumi.cl", App: "backend", PathPrefix: "/webhooks", TargetService: "extractor", TargetPort: 8080},
+	}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("extractor:\n%+v %v\nesperaba\n%+v", got, err, want)
+	}
+	for _, app := range []string{"backend", "api", "infra"} {
+		got, err := uc.Execute(ctx, aumiRef(app))
+		if err != nil || got.Routes == nil || len(got.Routes) != 0 {
+			t.Fatalf("%s: %#v %v, esperaba []", app, got, err)
+		}
+	}
+
+	after, err := f.repo.AllRoutes(ctx)
+	if err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("cambiaron las reglas: %+v %v", after, err)
+	}
+	if n := len(f.caddy.Loads()); n != loads {
+		t.Fatalf("mandó la configuración a Caddy")
+	}
+	if got := f.audits(t); len(got) != 0 {
+		t.Fatalf("auditó: %v", got)
+	}
+}
+
+// Las reglas entrantes salen por hostname y, en cada uno, por path_prefix,
+// aunque vengan de dominios de apps distintas.
+func TestListIncomingRoutesOrder(t *testing.T) {
+	f := newAumiFixture(t)
+	web := ingresstest.App(t, f.db, "auditfy", "staging", "web", "service")
+	extractor, err := f.deps.Catalog.App(context.Background(), "auditfy", "staging", "extractor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.putRoutes(t, web, "admin.aumi.cl", []entity.Route{
+		{AppID: extractor.ID, PathPrefix: "/z", TargetService: "extractor", TargetPort: 8081},
+		{AppID: extractor.ID, PathPrefix: "/a", TargetService: "extractor", TargetPort: 8082},
+	})
+
+	got, err := NewListIncomingRoutes(f.deps).Execute(context.Background(), aumiRef("extractor"))
+	want := dto.IncomingRoutesOutput{Routes: []dto.IncomingRouteOutput{
+		{Hostname: "admin.aumi.cl", App: "web", PathPrefix: "/a", TargetService: "extractor", TargetPort: 8082},
+		{Hostname: "admin.aumi.cl", App: "web", PathPrefix: "/z", TargetService: "extractor", TargetPort: 8081},
+		{Hostname: "api.aumi.cl", App: "backend", PathPrefix: "/connections", TargetService: "extractor", TargetPort: 8080},
+		{Hostname: "api.aumi.cl", App: "backend", PathPrefix: "/webhooks", TargetService: "extractor", TargetPort: 8080},
+	}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("\n%+v %v\nesperaba\n%+v", got, err, want)
+	}
+}
+
+// Una app que no existe es 404, como en los demás endpoints de dominios.
+func TestListIncomingRoutesNotFound(t *testing.T) {
+	f := newAumiFixture(t)
+	_, err := NewListIncomingRoutes(f.deps).Execute(context.Background(), aumiRef("nada"))
+	if !errors.Is(err, sharedrepo.ErrNotFound) {
+		t.Fatalf("%v, esperaba ErrNotFound", err)
+	}
+}

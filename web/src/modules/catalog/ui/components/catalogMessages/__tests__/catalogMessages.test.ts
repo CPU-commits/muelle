@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { m } from '@/shared/ui/i18n/paraglide/messages'
 import { ConflictError } from '@/shared/domain'
-import { AppDeployStopping, AppHasDomains, StageNetworkConflict } from '../../../../domain'
+import {
+	AppDeployStopping,
+	AppHasDomains,
+	InvalidLogRetention,
+	StageNetworkConflict,
+} from '../../../../domain'
 import { catalogErrorMessage, serverFieldMessage } from '../catalogMessages'
 
 // Los motivos son los textos exactos del backend (src/internal/catalog/domain/vo/appspec.go
@@ -42,6 +47,21 @@ describe('serverFieldMessage', () => {
 			serverFieldMessage('spec', 'JSON inválido: el campo "port" tiene un valor incorrecto'),
 		).toBe(m.catalog_error_spec_shape())
 		expect(serverFieldMessage('otro', 'un motivo nuevo')).toBe('un motivo nuevo')
+	})
+
+	it('la retención de logs: el rango de cada campo (entity.ValidateLogKeep*)', () => {
+		expect(serverFieldMessage('logRetentionDeploys', 'debe estar entre 0 y 100')).toBe(
+			m.catalog_error_retention_deploys(),
+		)
+		expect(serverFieldMessage('logRetentionDays', 'debe estar entre 0 y 365')).toBe(
+			m.catalog_error_retention_days(),
+		)
+		expect(m.catalog_error_retention_deploys({}, { locale: 'es' })).toBe(
+			'Debe estar entre 0 y 100.',
+		)
+		expect(m.catalog_error_retention_days({}, { locale: 'es' })).toBe(
+			'Debe estar entre 0 y 365.',
+		)
 	})
 
 	// Al guardar, catalog valida el compose con las reglas de §6.3 del diseño (contrato §2.12).
@@ -89,6 +109,15 @@ describe('catalogErrorMessage', () => {
 		expect(catalogErrorMessage(new AppHasDomains())).toBe(m.catalog_error_app_has_domains())
 		expect(catalogErrorMessage(new AppDeployStopping())).toBe(
 			m.catalog_error_app_deploy_stopping(),
+		)
+	})
+
+	it('la retención fuera de rango, con el texto de su campo', () => {
+		expect(catalogErrorMessage(new InvalidLogRetention('logRetentionDeploys', 100))).toBe(
+			m.catalog_error_retention_deploys(),
+		)
+		expect(catalogErrorMessage(new InvalidLogRetention('logRetentionDays', 365))).toBe(
+			m.catalog_error_retention_days(),
 		)
 	})
 

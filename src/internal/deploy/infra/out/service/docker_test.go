@@ -153,6 +153,30 @@ func TestDockerClusterServiceTasksAndLogs(t *testing.T) {
 	}
 }
 
+// La Version de una tarea es el SpecHash de Docker (la configuración de su
+// contenedor), tal cual; vacía si Docker no la da.
+func TestDockerClusterTaskVersion(t *testing.T) {
+	f := dockertest.New()
+	d := NewDocker(f)
+	at := time.Date(2026, 10, 10, 14, 0, 0, 0, time.UTC)
+	f.PutService(docker.Service{Name: "p_s_api_api"},
+		docker.Task{ID: "t-new", Slot: 1, State: docker.TaskRunning, SpecHash: "hash-b", CreatedAt: at.Add(2 * time.Second)},
+		docker.Task{ID: "t-restart", Slot: 1, State: docker.TaskFailed, SpecHash: "hash-a", CreatedAt: at.Add(time.Second)},
+		docker.Task{ID: "t-old", Slot: 1, State: docker.TaskShutdown, SpecHash: "hash-a", CreatedAt: at},
+		docker.Task{ID: "t-none", Slot: 2, State: docker.TaskRunning, CreatedAt: at})
+	got, err := d.Tasks(context.Background(), "p_s_api_api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versions []string
+	for _, task := range got {
+		versions = append(versions, task.ID+"="+task.Version)
+	}
+	if want := []string{"t-new=hash-b", "t-restart=hash-a", "t-old=hash-a", "t-none="}; !slices.Equal(versions, want) {
+		t.Fatalf("versiones: %q, esperaba %q", versions, want)
+	}
+}
+
 // LocalNodeID es el id del nodo en el Swarm; sin Swarm, Docker no está
 // disponible para muelle (503).
 func TestDockerClusterLocalNodeID(t *testing.T) {
@@ -248,6 +272,36 @@ func TestDockerClusterNodesAndContainers(t *testing.T) {
 	}
 	f.SetUnavailable(true)
 	if _, err := d.ContainerStats(ctx, "c1"); !errors.Is(err, entity.ErrDockerUnavailable) {
+		t.Fatalf("Docker caído: %v", err)
+	}
+}
+
+// RemoveContainer borra el contenedor sin force (uno que corre no se borra) y
+// traduce los errores: no existe es ErrSwarmNotFound, Docker caído pasa tal cual.
+func TestDockerRemoveContainer(t *testing.T) {
+	f := dockertest.New()
+	d := NewDocker(f)
+	ctx := context.Background()
+	f.PutContainer(docker.Container{ID: "ctr-old", Name: "p_s_api_api.1.aaa", Status: "exited"})
+	f.PutContainer(docker.Container{ID: "ctr-run", Name: "p_s_api_api.1.bbb", Running: true, Status: "running"})
+
+	if err := d.RemoveContainer(ctx, "ctr-old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.InspectContainer(ctx, "ctr-old"); !errors.Is(err, docker.ErrNotFound) {
+		t.Fatalf("el contenedor sigue: %v", err)
+	}
+	if err := d.RemoveContainer(ctx, "ctr-old"); !errors.Is(err, service.ErrSwarmNotFound) {
+		t.Fatalf("no existe: %v", err)
+	}
+	if err := d.RemoveContainer(ctx, "ctr-run"); err == nil || errors.Is(err, service.ErrSwarmNotFound) {
+		t.Fatalf("uno que corre no se borra: %v", err)
+	}
+	if _, err := f.InspectContainer(ctx, "ctr-run"); err != nil {
+		t.Fatalf("el que corre debe seguir: %v", err)
+	}
+	f.SetUnavailable(true)
+	if err := d.RemoveContainer(ctx, "ctr-run"); !errors.Is(err, entity.ErrDockerUnavailable) {
 		t.Fatalf("Docker caído: %v", err)
 	}
 }

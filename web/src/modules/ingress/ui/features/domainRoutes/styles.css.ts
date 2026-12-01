@@ -58,6 +58,26 @@ export const routeItem = style({
 	overflowWrap: 'anywhere',
 })
 
+// "Por defecto": la etiqueta del destino del dominio, antes de `/ → api:3000`.
+export const defaultLabel = style({
+	color: theme.colors.text.secondary,
+	fontWeight: theme.typography.fontWeight.medium,
+})
+
+// "Derivadas a otras apps" / "En esta app": un título chico y sus reglas debajo.
+export const group = style({
+	display: 'flex',
+	flexDirection: 'column',
+	gap: theme.space[6],
+	marginTop: theme.space[4],
+})
+
+export const groupHeading = style({
+	fontSize: theme.typography.fontSize[12],
+	fontWeight: theme.typography.fontWeight.medium,
+	color: theme.colors.text.tertiary,
+})
+
 export const form = style({
 	display: 'flex',
 	flexDirection: 'column',

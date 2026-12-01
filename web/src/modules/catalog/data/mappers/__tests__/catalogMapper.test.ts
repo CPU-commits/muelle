@@ -23,6 +23,8 @@ const base = {
 	stage: 'staging',
 	slug: 'api',
 	deploy_timeout_s: 300,
+	log_retention_deploys: 10,
+	log_retention_days: 30,
 	config_changed_at: '2026-10-10T12:05:00Z',
 	last_deployed_at: '2026-10-10T12:00:00Z',
 	pending_changes: true,
@@ -67,6 +69,8 @@ describe('catalogMapper', () => {
 			stage: 'staging',
 			slug: 'api',
 			deployTimeoutSeconds: 300,
+			logRetentionDeploys: 10,
+			logRetentionDays: 30,
 			configChangedAt: new Date(base.config_changed_at),
 			lastDeployedAt: new Date(base.last_deployed_at),
 			pendingChanges: true,
@@ -123,6 +127,25 @@ describe('catalogMapper', () => {
 		const { services: _services, ...missing } = app
 		expect(_services).toHaveLength(1)
 		expect(appDtoSchema.safeParse(missing).success).toBe(false)
+	})
+
+	it('la retención de logs viene siempre (contrato §2.13): sin ella, o rota, no es una app', () => {
+		const compose = { ...base, kind: 'compose', compose_yaml: 'services: {}\n' }
+		expect(appFromDto(appDtoSchema.parse(compose))).toMatchObject({
+			logRetentionDeploys: 10,
+			logRetentionDays: 30,
+		})
+		const { log_retention_deploys: _deploys, ...noDeploys } = compose
+		const { log_retention_days: _days, ...noDays } = compose
+		expect(_deploys + _days).toBe(40)
+		for (const broken of [
+			noDeploys,
+			noDays,
+			{ ...compose, log_retention_deploys: 1.5 },
+			{ ...compose, log_retention_days: -1 },
+		]) {
+			expect(appDtoSchema.safeParse(broken).success, JSON.stringify(broken)).toBe(false)
+		}
 	})
 
 	it('una app de formulario sin spec no pasa el contrato', () => {
@@ -205,6 +228,11 @@ describe('catalogMapper', () => {
 		})
 		expect(updateAppPayload({ deployTimeoutSeconds: 90 })).toEqual({ deploy_timeout_s: 90 })
 		expect(updateAppPayload({ composeYaml: 'x' })).toEqual({ compose_yaml: 'x' })
+		expect(updateAppPayload({ logRetentionDeploys: 0, logRetentionDays: 365 })).toEqual({
+			log_retention_deploys: 0,
+			log_retention_days: 365,
+		})
+		expect(updateAppPayload({ logRetentionDays: 7 })).toEqual({ log_retention_days: 7 })
 		expect(Object.keys(updateAppPayload({ spec }))).toEqual(['spec'])
 	})
 })

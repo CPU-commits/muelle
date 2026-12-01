@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { routeListDtoSchema } from '../../dtos/routeDto'
-import { replaceRoutesPayload, routeErrorField, routesFromDto } from '../routeMapper'
+import { incomingRouteListDtoSchema, routeListDtoSchema } from '../../dtos/routeDto'
+import {
+	incomingRoutesFromDto,
+	replaceRoutesPayload,
+	routeErrorField,
+	routesFromDto,
+} from '../routeMapper'
 
 const DTO = {
 	routes: [
@@ -59,5 +64,39 @@ describe('routeMapper', () => {
 		['otro', 'otro'],
 	])('el campo %j del 422 es %j en el panel', (field, expected) => {
 		expect(routeErrorField(field)).toBe(expected)
+	})
+
+	it('traduce las rutas entrantes de una app (`GET {app}/incoming-routes`)', () => {
+		const dto = incomingRouteListDtoSchema.parse({
+			routes: [
+				{
+					hostname: 'api.aumi.cl',
+					app: 'backend',
+					path_prefix: '/webhooks',
+					target_service: 'extractor',
+					target_port: 8080,
+					id: 7,
+				},
+			],
+		})
+
+		expect(dto.routes[0]).not.toHaveProperty('id')
+		expect(incomingRoutesFromDto(dto)).toEqual([
+			{
+				hostname: 'api.aumi.cl',
+				app: 'backend',
+				pathPrefix: '/webhooks',
+				service: 'extractor',
+				port: 8080,
+			},
+		])
+		expect(incomingRoutesFromDto(incomingRouteListDtoSchema.parse({ routes: [] }))).toEqual([])
+	})
+
+	it('el schema de las rutas entrantes exige `routes` y el hostname de cada una', () => {
+		expect(incomingRouteListDtoSchema.safeParse({}).success).toBe(false)
+		expect(incomingRouteListDtoSchema.safeParse({ routes: [DTO.routes[0]] }).success).toBe(
+			false,
+		)
 	})
 })

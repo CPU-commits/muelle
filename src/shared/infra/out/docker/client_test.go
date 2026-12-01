@@ -2,6 +2,8 @@ package docker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/moby/moby/api/pkg/authconfig"
+	"github.com/moby/moby/api/types/swarm"
 
 	"github.com/CPU-commits/muelle/src/shared/domain/entity"
 )
@@ -262,7 +265,8 @@ func TestListTasksFiltersByServiceLabels(t *testing.T) {
 		"GET /tasks": func(w http.ResponseWriter, r *http.Request) {
 			apiJSON(w, []map[string]any{
 				{"ID": "t1", "ServiceID": "s1", "Slot": 1, "DesiredState": "running", "CreatedAt": "2026-10-12T10:00:00Z",
-					"Status": map[string]any{"State": "running", "ContainerStatus": map[string]any{"ContainerID": "c1"}}},
+					"Status": map[string]any{"State": "running", "ContainerStatus": map[string]any{"ContainerID": "c1"}},
+					"Spec":   map[string]any{"ContainerSpec": map[string]any{"Image": "ghcr.io/x/api@sha256:abc"}}},
 				{"ID": "t2", "ServiceID": "s2", "Slot": 1, "DesiredState": "running", "CreatedAt": "2026-10-12T11:00:00Z",
 					"Status": map[string]any{"State": "failed", "Err": "task: non-zero exit (1)"}},
 				// Una tarea de otro servicio que el daemon no debió devolver no pasa.
@@ -285,6 +289,9 @@ func TestListTasksFiltersByServiceLabels(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "t2" || got[0].Err != "task: non-zero exit (1)" || got[1].ContainerID != "c1" {
 		t.Fatalf("tareas (de la más nueva a la más vieja): %+v", got)
 	}
+	if got[1].Image != "ghcr.io/x/api@sha256:abc" || len(got[1].SpecHash) != 64 || got[0].SpecHash == "" || got[0].SpecHash == got[1].SpecHash {
+		t.Fatalf("la imagen y el hash del spec: %+v", got)
+	}
 
 	// Sin servicios con esas etiquetas no hay tareas, y no se lista todo.
 	c2, f2 := newFakeAPIClient(t, map[string]func(http.ResponseWriter, *http.Request){
@@ -296,6 +303,34 @@ func TestListTasksFiltersByServiceLabels(t *testing.T) {
 	}
 	if r := f2.last(t); !strings.HasSuffix(r.URL.Path, "/services") {
 		t.Fatalf("no debió pedir /tasks: %s", r.URL.Path)
+	}
+}
+
+// El SpecHash de una tarea es el sha256 (hex) del JSON de su spec: las tareas
+// de un deploy lo comparten, también los reinicios; un deploy que cambia el
+// contenedor da tareas con otro. Un spec vacío también tiene hash.
+func TestToTaskSpecHash(t *testing.T) {
+	spec := func(image string) swarm.TaskSpec {
+		return swarm.TaskSpec{ContainerSpec: &swarm.ContainerSpec{
+			Image: image, Env: []string{"A=1"}, Labels: map[string]string{"b": "2", "a": "1", "c": "3"},
+		}}
+	}
+	first := toTask(swarm.Task{ID: "t1", Slot: 1, Spec: spec("x:1")})
+	restart := toTask(swarm.Task{ID: "t2", Slot: 1, Spec: spec("x:1"), Status: swarm.TaskStatus{State: swarm.TaskStateRunning}})
+	other := toTask(swarm.Task{ID: "t3", Slot: 1, Spec: spec("x:2")})
+	raw, _ := json.Marshal(spec("x:1"))
+	sum := sha256.Sum256(raw)
+	if first.SpecHash != hex.EncodeToString(sum[:]) {
+		t.Fatalf("hash: %q, esperaba el sha256 del JSON del spec", first.SpecHash)
+	}
+	if restart.SpecHash != first.SpecHash {
+		t.Fatalf("el mismo spec dio otro hash: %q y %q", first.SpecHash, restart.SpecHash)
+	}
+	if other.SpecHash == first.SpecHash {
+		t.Fatalf("otra imagen dio el mismo hash: %q", other.SpecHash)
+	}
+	if empty := toTask(swarm.Task{ID: "t4"}); len(empty.SpecHash) != 64 || empty.SpecHash != toTask(swarm.Task{ID: "t5"}).SpecHash {
+		t.Fatalf("spec vacío: %q", empty.SpecHash)
 	}
 }
 

@@ -13,7 +13,7 @@
 		srOnly,
 		StatusDot,
 	} from '@/shared/ui'
-	import { clockTimeMs } from '../../components/labels/deployLabels'
+	import { clockTimeMs, deployScopeLabel } from '../../components/labels/deployLabels'
 	import { LogViewport } from '../../components/logViewport'
 	import { type LogsProps, LogsViewModel } from './Logs.viewModel.svelte.ts'
 	import {
@@ -73,6 +73,16 @@
 			>
 				{#each vm.services as service (service)}
 					<option value={service}>{service}</option>
+				{/each}
+			</Select>
+			<Select
+				class={select}
+				aria-label={m.deploy_logs_deploy()}
+				value={vm.deployScope}
+				onchange={(event) => vm.setDeployScope(event.currentTarget.value)}
+			>
+				{#each vm.deployScopeOptions as scope (scope)}
+					<option value={scope}>{deployScopeLabel(scope)}</option>
 				{/each}
 			</Select>
 			<Select

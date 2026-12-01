@@ -166,3 +166,16 @@ export class InvalidDeployTimeout extends ValidationError {
 		this.name = 'InvalidDeployTimeout'
 	}
 }
+
+export type LogRetentionField = 'logRetentionDeploys' | 'logRetentionDays'
+
+/** Una regla de la retención de logs fuera de su rango (de 0 a `max`). */
+export class InvalidLogRetention extends ValidationError {
+	readonly max: number
+
+	constructor(field: LogRetentionField, max: number) {
+		super(`Debe estar entre 0 y ${String(max)}`, field)
+		this.name = 'InvalidLogRetention'
+		this.max = max
+	}
+}

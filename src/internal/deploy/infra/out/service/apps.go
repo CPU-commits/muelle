@@ -16,7 +16,10 @@ type CatalogApps struct {
 	db *sqlite.DB
 }
 
-var _ service.Apps = (*CatalogApps)(nil)
+var (
+	_ service.Apps          = (*CatalogApps)(nil)
+	_ service.LogRetentions = (*CatalogApps)(nil)
+)
 
 func NewCatalogApps(db *sqlite.DB) *CatalogApps { return &CatalogApps{db: db} }
 
@@ -51,6 +54,27 @@ func scanApp(row *sql.Row) (service.App, error) {
 	a.ConfigChangedAt = sqlite.Time(changed)
 	a.LastDeployedAt = sqlite.NullTime(deployed)
 	return a, nil
+}
+
+func (r *CatalogApps) WithLogRetention(ctx context.Context) ([]service.LogRetention, error) {
+	rows, err := r.db.Conn(ctx).QueryContext(ctx,
+		`SELECT p.slug, s.slug, a.slug, a.log_keep_deploys, a.log_keep_days
+		FROM apps a JOIN stages s ON s.id = a.stage_id JOIN projects p ON p.id = s.project_id
+		WHERE a.log_keep_deploys > 0 OR a.log_keep_days > 0
+		ORDER BY p.slug, s.slug, a.slug`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []service.LogRetention{}
+	for rows.Next() {
+		var l service.LogRetention
+		if err := rows.Scan(&l.Project, &l.Stage, &l.Slug, &l.KeepDeploys, &l.KeepDays); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
 }
 
 func (r *CatalogApps) SetStorageNode(ctx context.Context, appID int64, nodeID string) (string, error) {
