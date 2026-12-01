@@ -122,8 +122,52 @@ func TestModuleRoutes(t *testing.T) {
 			t.Errorf("%s %s: %d %s", r.method, r.path, w.Code, w.Body)
 		}
 	}
-	if jobs := m.Jobs(); len(jobs) != 0 {
-		t.Fatalf("Jobs: %v", jobs)
+}
+
+// Jobs: "retención de logs", cada hora. Borra los contenedores detenidos de
+// las tareas viejas de una app con reglas (contrato §2.9) y no toca los de
+// una app sin reglas.
+func TestModuleJobs(t *testing.T) {
+	m, f, db := newTestModuleDB(t)
+	ctx := context.Background()
+	jobs := m.Jobs()
+	if len(jobs) != 1 || jobs[0].Name != "retención de logs" || jobs[0].Every != time.Hour {
+		t.Fatalf("Jobs: %+v", jobs)
+	}
+	for _, q := range []string{
+		`INSERT INTO projects (slug, name, created_at) VALUES ('auditfy', 'Auditfy', 0)`,
+		`INSERT INTO stages (project_id, slug, created_at) SELECT id, 'staging', 0 FROM projects`,
+		`INSERT INTO apps (stage_id, slug, kind, spec, log_keep_deploys, config_changed_at, created_at)
+			SELECT id, 'api', 'service', '{}', 1, 0, 0 FROM stages`,
+		`INSERT INTO apps (stage_id, slug, kind, spec, config_changed_at, created_at)
+			SELECT id, 'web', 'service', '{}', 0, 0 FROM stages`,
+	} {
+		if _, err := db.Conn(ctx).ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	for _, app := range []string{"api", "web"} {
+		svc := naming.Service("auditfy", "staging", app, app)
+		f.PutStackService(naming.Stack("auditfy", "staging", app), docker.Service{Name: svc, Labels: naming.Labels("auditfy", "staging", app, 2)},
+			docker.Task{ID: app + "-2", NodeID: "node-1", State: "running", DesiredState: "running", ContainerID: app + "-ctr-2",
+				Labels: map[string]string{naming.LabelDeploy: "2"}},
+			docker.Task{ID: app + "-1", NodeID: "node-1", State: "shutdown", DesiredState: "shutdown", ContainerID: app + "-ctr-1",
+				Labels: map[string]string{naming.LabelDeploy: "1"}})
+		f.PutContainer(docker.Container{ID: app + "-ctr-2", Name: svc + ".1.b", Running: true, Status: "running"})
+		f.PutContainer(docker.Container{ID: app + "-ctr-1", Name: svc + ".1.a", Status: "exited"})
+	}
+
+	if err := jobs[0].Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for ctr, want := range map[string]bool{"api-ctr-2": true, "api-ctr-1": false, "web-ctr-2": true, "web-ctr-1": true} {
+		if _, err := f.InspectContainer(ctx, ctr); (err == nil) != want {
+			t.Errorf("%s: err=%v, esperaba que siga=%v", ctr, err, want)
+		}
+	}
+	f.SetUnavailable(true)
+	if err := jobs[0].Run(ctx); !errors.Is(err, entity.ErrDockerUnavailable) {
+		t.Fatalf("Docker caído: %v", err)
 	}
 }
 

@@ -66,6 +66,9 @@ type UpdateAppInput struct {
 	Spec           jsontext.Value `json:"spec"`
 	ComposeYAML    *string        `json:"compose_yaml"`
 	DeployTimeoutS *int           `json:"deploy_timeout_s"`
+	// La retención de logs (contrato §2.13); 0 es "sin límite".
+	LogRetentionDeploys *int `json:"log_retention_deploys"`
+	LogRetentionDays    *int `json:"log_retention_days"`
 }
 
 type AppOutput struct {
@@ -80,6 +83,10 @@ type AppOutput struct {
 	LastDeployedAt  *time.Time     `json:"last_deployed_at"`
 	PendingChanges  bool           `json:"pending_changes"`
 	CreatedAt       time.Time      `json:"created_at"`
+	// LogRetentionDeploys y LogRetentionDays son la retención de logs
+	// (contrato §2.13): 0 es "sin límite" en esa regla.
+	LogRetentionDeploys int `json:"log_retention_deploys"`
+	LogRetentionDays    int `json:"log_retention_days"`
 	// Services son los servicios de la app (contrato §2.12), ordenados por
 	// nombre; nunca null.
 	Services []ServiceOutput `json:"services"`
@@ -97,6 +104,7 @@ func AppFrom(a entity.App) AppOutput {
 	out := AppOutput{
 		Project: a.ProjectSlug, Stage: a.StageSlug, Slug: a.Slug, Kind: string(a.Kind),
 		ComposeYAML: a.ComposeYAML, DeployTimeoutS: a.DeployTimeoutS,
+		LogRetentionDeploys: a.LogKeepDeploys, LogRetentionDays: a.LogKeepDays,
 		ConfigChangedAt: a.ConfigChangedAt, LastDeployedAt: a.LastDeployedAt,
 		PendingChanges: a.PendingChanges(), CreatedAt: a.CreatedAt,
 	}

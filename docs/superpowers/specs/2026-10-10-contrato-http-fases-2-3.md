@@ -142,6 +142,8 @@ Los módulos no se importan (§4.1 regla 1): cada uno declara su interfaz en su 
 
 Un `docker stack deploy` cortado por el apagado se resuelve en el próximo arranque, por el paso 2: el apagado nunca cierra un deploy, lo deja `running`.
 
+**`deploy`** también tiene el job `"retención de logs"`, cada hora y al arrancar: borra los contenedores detenidos de las tareas viejas de las apps con retención de logs, y con ellos sus logs (§2.9, §2.13). Solo los del nodo local. Con Docker caído falla, y lo reintenta en una hora.
+
 **`ingress`** (Fase 3, hecho):
 - El job `"proxy"`, cada 5 min y al arrancar, en este orden (con el proxy deshabilitado no hace nada, §3.4):
   - asegura las redes de todos los stages y conecta Caddy;
@@ -471,6 +473,14 @@ El orden de los errores: primero la app (`404`), después la query (`422`, en el
 3. El servicio tiene que llevar todas las etiquetas de `naming.AppLabels(p, s, a)`. Si no existe, o no las lleva (uno con ese nombre que no creó muelle): `404 not_found`.
 4. `ServiceLogs` recibe el `ID` que devolvió la búsqueda.
 
+**La retención de logs.** Swarm guarda hasta 5 tareas viejas por slot, y el contenedor detenido de cada una guarda su log: sin `deploy`, salen también sus líneas. El job "retención de logs" de deploy (cada hora, §1.2) borra esos contenedores según la retención de la app (`log_retention_deploys` y `log_retention_days`, §2.13), y con ellos sus líneas. En cada servicio de una app con alguna regla, borra el contenedor de una tarea si:
+1. es del nodo local (el de otro nodo no se puede borrar desde ahí: su log queda hasta que Swarm descarta la tarea);
+2. Swarm la dio de baja (`DesiredState` `shutdown` o `remove`): nunca una que quiere corriendo ni una que prepara para correr (`ready`);
+3. ya terminó (`State` `complete`, `failed`, `shutdown`, `rejected`, `orphaned` o `remove`): una que Swarm todavía está deteniendo tiene el contenedor corriendo;
+4. y no cumple alguna de las dos reglas: su deploy (la etiqueta `muelle.deploy`) no está entre los últimos N deploys del servicio, contados entre todas sus tareas (el actual es uno; una tarea sin la etiqueta nunca sale por esta regla), o se detuvo (`UpdatedAt`) hace más de X días (justo X días todavía queda). El deploy de las tareas que Swarm quiere corriendo siempre se conserva, aunque haya uno más nuevo que falló (después de un deploy que volvió atrás).
+
+Borra sin `force`. Un contenedor que ya no está (lo borró una corrida anterior: Swarm guarda la tarea) no es un error. Si el de una tarea no se puede borrar (por ejemplo, porque sigue corriendo), esa tarea se salta y siguen las demás; el error queda en el log de muelle. Un error en una app no frena a las demás. Con Docker caído, el job falla y lo reintenta en una hora. Si borró alguno, queda en el log de muelle: `logs purgados contenedores=N`.
+
 **`deploy=current`.** Cada contenedor que crea muelle lleva la etiqueta `muelle.deploy` con el id del deploy (`naming.Labels`); en Swarm está en el `ContainerSpec` de la tarea.
 1. El deploy actual es el más nuevo entre las tareas que Swarm quiere corriendo (`DesiredState` `running`). Si ninguna lleva la etiqueta, el más nuevo entre todas. Si ninguna la lleva, no se filtra (como sin `deploy`).
 2. El log empieza cuando se creó la primera tarea de ese deploy o de uno más nuevo. Sin `since`: `LogOptions{Since: esa hora, Tail: tail}`, así llegan las últimas `tail` desde ahí. Con `since`, manda la más tardía de las dos (y `Tail: 5000`, como siempre con `since`).
@@ -582,6 +592,19 @@ No es un contrato de texto (los clientes deciden por `status`, y por `routes_war
 Es solo lectura: viene de la configuración guardada, no de Swarm.
 
 **Al guardar un compose** (`POST`/`PATCH` de la app), catalog lo valida con `shared/domain/compose` (§6.3 del diseño): `422 invalid` con `compose_yaml: …`. Además, ningún servicio puede llamarse como otro servicio del stage (§5.2 regla 2 del diseño): `compose_yaml: el servicio "web" ya existe en la app "front" del stage…`. Y una app de formulario nueva no puede tener el slug de un servicio de una app compose del stage: `slug: …`.
+
+### 2.13 La retención de logs de una app (catalog)
+
+`GET {app}`, `GET …/apps` y la respuesta de `PATCH {app}` suman dos enteros:
+
+| Campo | Qué |
+|---|---|
+| `log_retention_deploys` | Conserva los logs de los últimos N deploys de cada servicio. De 0 a 100; 0 es "sin límite" |
+| `log_retention_days` | Borra los logs de las tareas que se detuvieron hace más de X días. De 0 a 365; 0 es "sin límite" |
+
+Se borra lo que no cumpla cualquiera de las dos; con las dos en 0 (por defecto, también en las apps que ya había) no se borra nada. Lo aplica el job "retención de logs" (§2.9).
+
+`PATCH {app}` (solo con sesión, como el resto del cuerpo) acepta los dos, cada uno opcional: el que falta no cambia. Fuera de rango: `422 invalid` con `log_retention_deploys: debe estar entre 0 y 100` o `log_retention_days: debe estar entre 0 y 365`, y no cambia ninguno. Como `deploy_timeout_s`, no es un cambio de configuración: no mueve `config_changed_at` ni deja cambios pendientes. Se audita en `app.update` con `fields` (`["log_retention_deploys","log_retention_days"]`). `POST …/apps` no los acepta (JSON estricto, `400 invalid_json`): una app nace sin límite. Las herramientas MCP (`get_app`, `list_apps`) no los muestran.
 
 ## 3. Dominios y proxy (Fase 3, módulo `ingress`) · sesión
 
@@ -1379,7 +1402,8 @@ Mientras no haya una versión publicada, `0002_deploy.sql` y `0003_ingress.sql` 
 - **0005** (lo pidió el panel): `deploys.routes_warning` (§2.1), 0 o 1. Los deploys que ya había quedan con 1 si son `succeeded` y su log trae la advertencia del paso 7 (§2.11). La migración solo tiene el texto, así que se equivoca en dos casos, los dos raros: uno anterior a la 0005 cuya advertencia no entró en el log (el tope de 256 KB, §2.5) queda con 0, y uno que muelle retomó después de reiniciarse (§1.2), cuyo paso 7 falló la primera vez y anduvo la segunda, queda con 1 aunque Caddy ya tenga sus rutas (su log trae la advertencia y después `rutas de Caddy actualizadas`). Los deploys nuevos guardan el resultado del paso 7 (§2.1). Es nueva, y no un cambio a `0002_deploy.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene deploys.
 - **0006** (los certificados de Cloudflare, §3.7): `origin_ca_certs` (los certificados de Origin CA que emitió muelle, con la clave cifrada con la AAD `origin_ca_certs:private_key:<id>` y su estado, `active` o `retired`) y `origin_ca_hosts` (lo que vio en Cloudflare de cada hostname, y la última falla con su reintento). Es nueva, y no un cambio a `0003_ingress.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene dominios.
 - **0007** (MCP, §8.1): `api_tokens` con `project_id` opcional (`NULL` es "todos los proyectos"), `read_only` y `all_projects`, con dos `CHECK`: sin proyecto si y solo si es de todos los proyectos, y uno de todos los proyectos es de solo lectura y no tiene stage. SQLite no le quita el `NOT NULL` a una columna, así que la tabla se reconstruye y conserva su secuencia de `AUTOINCREMENT` (un id borrado no vuelve). Los tokens que ya había quedan con `read_only = 0` y `all_projects = 0`. Es nueva, y no un cambio a `0001_init.sql`, por lo mismo que la 0004. Entra a `main` después de la 0006: el runner solo aplica las versiones mayores que la última aplicada, y una base que corrió la 0007 nunca aplicaría una 0006 que llega después. La próxima migración nueva es la 0008.
-- **0008** (reglas de ruta, §3.2): `domain_routes`, con `domain_id` en cascada (borrar el dominio borra sus reglas), `app_id` con `ON DELETE RESTRICT` (una app que es destino de una regla no se borra, `409 not_empty`) y `UNIQUE (domain_id, path_prefix)`. Es nueva, por lo mismo que la 0006. La próxima migración nueva es la 0009.
+- **0008** (reglas de ruta, §3.2): `domain_routes`, con `domain_id` en cascada (borrar el dominio borra sus reglas), `app_id` con `ON DELETE RESTRICT` (una app que es destino de una regla no se borra, `409 not_empty`) y `UNIQUE (domain_id, path_prefix)`. Es nueva, por lo mismo que la 0006. La siguiente fue la 0009.
+- **0009** (la retención de logs, §2.13): `apps.log_keep_deploys` (de 0 a 100) y `apps.log_keep_days` (de 0 a 365), `NOT NULL DEFAULT 0` con su `CHECK`. Las apps que ya había quedan con 0 y 0: sin límite, como antes. Es nueva, y no un cambio a `0001_init.sql`, por lo mismo que la 0004: para que corra también sobre una base que ya tiene apps. La próxima migración nueva es la 0010.
 
 ## 7. Diferencias con lo que supuso el panel
 

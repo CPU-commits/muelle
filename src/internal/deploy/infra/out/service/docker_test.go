@@ -288,3 +288,33 @@ func TestDockerClusterNodesAndContainers(t *testing.T) {
 		t.Fatalf("Docker caído: %v", err)
 	}
 }
+
+// RemoveContainer borra el contenedor sin force (uno que corre no se borra) y
+// traduce los errores: no existe es ErrSwarmNotFound, Docker caído pasa tal cual.
+func TestDockerRemoveContainer(t *testing.T) {
+	f := dockertest.New()
+	d := NewDocker(f)
+	ctx := context.Background()
+	f.PutContainer(docker.Container{ID: "ctr-old", Name: "p_s_api_api.1.aaa", Status: "exited"})
+	f.PutContainer(docker.Container{ID: "ctr-run", Name: "p_s_api_api.1.bbb", Running: true, Status: "running"})
+
+	if err := d.RemoveContainer(ctx, "ctr-old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.InspectContainer(ctx, "ctr-old"); !errors.Is(err, docker.ErrNotFound) {
+		t.Fatalf("el contenedor sigue: %v", err)
+	}
+	if err := d.RemoveContainer(ctx, "ctr-old"); !errors.Is(err, service.ErrSwarmNotFound) {
+		t.Fatalf("no existe: %v", err)
+	}
+	if err := d.RemoveContainer(ctx, "ctr-run"); err == nil || errors.Is(err, service.ErrSwarmNotFound) {
+		t.Fatalf("uno que corre no se borra: %v", err)
+	}
+	if _, err := f.InspectContainer(ctx, "ctr-run"); err != nil {
+		t.Fatalf("el que corre debe seguir: %v", err)
+	}
+	f.SetUnavailable(true)
+	if err := d.RemoveContainer(ctx, "ctr-run"); !errors.Is(err, entity.ErrDockerUnavailable) {
+		t.Fatalf("Docker caído: %v", err)
+	}
+}
