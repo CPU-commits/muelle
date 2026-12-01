@@ -192,8 +192,11 @@ type Task struct {
 	ContainerID  string // vacío hasta que se crea el contenedor
 	ExitCode     int
 	Image        string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time // el último cambio de estado ("desde")
+	// Labels son las etiquetas de su contenedor (muelle.deploy, …), del
+	// ContainerSpec de la tarea; nil si no tiene.
+	Labels    map[string]string
+	CreatedAt time.Time
+	UpdatedAt time.Time // el último cambio de estado ("desde")
 }
 
 // Los streams de una línea de log.

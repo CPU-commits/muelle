@@ -241,7 +241,10 @@ type SwarmTask struct {
 	Slot                     int // 0 en un servicio global
 	State, DesiredState, Err string
 	ContainerID              string
-	CreatedAt, UpdatedAt     time.Time
+	// DeployID es el deploy que creó la tarea: la etiqueta muelle.deploy de
+	// su contenedor; 0 si no la tiene o no es un entero positivo.
+	DeployID             int64
+	CreatedAt, UpdatedAt time.Time
 }
 
 // LogLine es una línea de log de una tarea; Time cero y TaskID vacío en el

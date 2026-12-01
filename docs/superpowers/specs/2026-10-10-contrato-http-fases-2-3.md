@@ -449,7 +449,7 @@ El panel lee los valores de cada tarea (suma el CPU y promedia la RAM de las que
 
 **Errores:** `404 not_found` si la app no existe; `503 docker_unavailable`.
 
-### 2.9 `GET {app}/logs?service=<s>&tail=<n>|since=<t>&follow=1` → `text/event-stream` · token
+### 2.9 `GET {app}/logs?service=<s>&tail=<n>|since=<t>&follow=1&deploy=current` → `text/event-stream` · token
 
 Los logs de un servicio, en vivo. No se guarda nada (§10).
 
@@ -461,6 +461,7 @@ Los logs de un servicio, en vivo. No se guarda nada (§10).
 | `tail` | De 0 a 5000; 200 por defecto. Otro valor: `422 invalid` con `tail: …` |
 | `since` | Una fecha RFC 3339 (el panel manda milisegundos: `2026-10-10T14:31:40.118Z`). Reemplaza a `tail`: si vienen los dos, manda `since` y `tail` no se mira. Se mandan las líneas escritas desde `since`, **inclusive** (la hora de Docker, con nanosegundos, ≥ `since`), hasta las últimas 5000 (`LogOptions{Since: since, Tail: 5000}`). Si no es una fecha: `422 invalid` con `since: …` |
 | `follow` | `1` deja el stream abierto. Si no viene, viene vacío o es `0`, manda las líneas de `tail` (o de `since`), un `end` y cierra. Otro valor: `422 invalid` con `follow: …` |
+| `deploy` | `current` deja solo las líneas del deploy actual (ver abajo). Si no viene o viene vacío, las de todas las tareas que Swarm guarda, también las de deploys anteriores. Otro valor: `422 invalid` con `deploy: tiene que ser current` |
 
 El orden de los errores: primero la app (`404`), después la query (`422`, en el orden de la tabla) y al final el servicio en Swarm (`404`, `503`).
 
@@ -469,6 +470,11 @@ El orden de los errores: primero la app (`404`), después la query (`422`, en el
 2. Se busca con `InspectService(naming.Service(p, s, a, service))`. Ese nombre lleva `_`, así que nunca es un id ni un prefijo de id (los de Swarm son `[a-z0-9]`).
 3. El servicio tiene que llevar todas las etiquetas de `naming.AppLabels(p, s, a)`. Si no existe, o no las lleva (uno con ese nombre que no creó muelle): `404 not_found`.
 4. `ServiceLogs` recibe el `ID` que devolvió la búsqueda.
+
+**`deploy=current`.** Cada contenedor que crea muelle lleva la etiqueta `muelle.deploy` con el id del deploy (`naming.Labels`); en Swarm está en el `ContainerSpec` de la tarea.
+1. El deploy actual es el más nuevo entre las tareas que Swarm quiere corriendo (`DesiredState` `running`). Si ninguna lleva la etiqueta, el más nuevo entre todas. Si ninguna la lleva, no se filtra (como sin `deploy`).
+2. El log empieza cuando se creó la primera tarea de ese deploy o de uno más nuevo. Sin `since`: `LogOptions{Since: esa hora, Tail: tail}`, así llegan las últimas `tail` desde ahí. Con `since`, manda la más tardía de las dos (y `Tail: 5000`, como siempre con `since`).
+3. Salen solo las líneas de las tareas de ese deploy o de uno más nuevo: un deploy durante un stream con `follow` sigue saliendo, y una línea que una tarea vieja escribe mientras se apaga no sale. Una tarea que no estaba al abrir se busca una vez (la misma búsqueda que para `task`); si no aparece, sus líneas no salen. Tampoco sale un pedazo de una línea larga que llegó sin su línea: no se sabe de qué tarea es.
 
 **Los eventos:**
 
@@ -488,7 +494,7 @@ data: eof
   - `line` va sin el `\n` final, cortada a 16 KiB con `…` (el corte respeta UTF-8; un byte inválido sale como U+FFFD).
 - **Enmascarado:** como el log del deploy (§2.5), con los valores secretos de la app y del stage, y con los pedazos de una línea larga unidos antes. Es una defensa extra: las apps a veces imprimen su configuración.
 - **`end`:** se termina el log (el servicio se borró, o no había `follow`): `data: eof`. A la hora (§0.3): `data: timeout`. El servidor cierra después. Si el log de Docker se corta por otra causa, el stream se cierra sin `end`, y el panel reconecta con `since`.
-- **Reconectar:** el panel vuelve a abrir el stream con `since` = el `time` de la última línea que recibió (`{service, since, follow: 1}`; si además manda `tail`, no se mira): al cortarse el stream, y al volver a una pestaña que estuvo oculta más de 30 s. Como `since` es inclusivo y `time` está truncado, vuelven a llegar las líneas de ese milisegundo, la última incluida, y el panel descarta las que ya tenía (por tarea, stream y texto). Así no se pierde ninguna: con `time` redondeado hacia arriba, o un `since` exclusivo, se perderían las de ese milisegundo que no alcanzaron a llegar. Sin `since`, cada reconexión repetiría las últimas 200.
+- **Reconectar:** el panel vuelve a abrir el stream con `since` = el `time` de la última línea que recibió (`{service, since, follow: 1}`; si además manda `tail`, no se mira), con el mismo `deploy` que tenía el stream: al cortarse el stream, y al volver a una pestaña que estuvo oculta más de 30 s. Como `since` es inclusivo y `time` está truncado, vuelven a llegar las líneas de ese milisegundo, la última incluida, y el panel descarta las que ya tenía (por tarea, stream y texto). Así no se pierde ninguna: con `time` redondeado hacia arriba, o un `since` exclusivo, se perderían las de ese milisegundo que no alcanzaron a llegar. Sin `since`, cada reconexión repetiría las últimas 200.
 
 **Errores antes de abrir:** `404`, `422` y `503 docker_unavailable`.
 

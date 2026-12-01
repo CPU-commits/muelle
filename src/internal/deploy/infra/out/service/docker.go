@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/CPU-commits/muelle/src/internal/deploy/domain/service"
 	"github.com/CPU-commits/muelle/src/shared/domain/naming"
@@ -86,12 +88,23 @@ func (d *Docker) Tasks(ctx context.Context, serviceID string) ([]service.SwarmTa
 		out[i] = service.SwarmTask{
 			ID: t.ID, ServiceID: t.ServiceID, NodeID: t.NodeID, Slot: t.Slot,
 			State: t.State, DesiredState: t.DesiredState, Err: t.Err, ContainerID: t.ContainerID,
-			CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+			DeployID: taskDeployID(t.Labels), CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		}
 	}
 	// De la más nueva a la más vieja, sin depender del orden del daemon.
 	slices.SortStableFunc(out, func(a, b service.SwarmTask) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return out, nil
+}
+
+// taskDeployID es la etiqueta muelle.deploy del contenedor de una tarea (la
+// escribe naming.Labels): un entero positivo, o 0 si no está o no es válida.
+func taskDeployID(labels map[string]string) int64 {
+	v := labels[naming.LabelDeploy]
+	id, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || id <= 0 || strings.Trim(v, "0123456789") != "" {
+		return 0
+	}
+	return id
 }
 
 // TaskLogs lee las últimas tail líneas y cierra el stream.

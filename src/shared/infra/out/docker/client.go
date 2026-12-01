@@ -232,7 +232,7 @@ func toTask(t swarm.Task) Task {
 		out.ContainerID, out.ExitCode = cs.ContainerID, cs.ExitCode
 	}
 	if cs := t.Spec.ContainerSpec; cs != nil {
-		out.Image = cs.Image
+		out.Image, out.Labels = cs.Image, cs.Labels
 	}
 	return out
 }

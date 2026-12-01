@@ -18,6 +18,7 @@ import (
 
 	"github.com/CPU-commits/muelle/src/cmd/http/httptestutil"
 	"github.com/CPU-commits/muelle/src/settings"
+	"github.com/CPU-commits/muelle/src/shared/domain/naming"
 	"github.com/CPU-commits/muelle/src/shared/infra/out/docker"
 	"github.com/CPU-commits/muelle/src/shared/infra/out/docker/dockertest"
 )
@@ -347,6 +348,50 @@ func TestContractDeployScopes(t *testing.T) {
 		{"PATCH", "/api/v1/registries/ghcr.io"}, {"DELETE", "/api/v1/registries/ghcr.io"},
 	} {
 		expect(t, "token en "+r.path, e.bearer(tok, r.method, r.path, map[string]string{}), http.StatusForbidden, "token_not_allowed")
+	}
+}
+
+// GET …/logs con deploy (contrato §2.9): otro valor que current es 422 en
+// el campo deploy; current trae solo las líneas del deploy actual, también la
+// del deploy anterior escrita después de que arrancó el nuevo.
+func TestContractAppLogsDeploy(t *testing.T) {
+	e := newDeployEnv(t)
+	e.seedWeb()
+	one := uint64(1)
+	at := time.Date(2026, 10, 10, 14, 0, 0, 0, time.UTC)
+	e.f.PutStackService("p_staging_web", docker.Service{
+		Name: "p_staging_web_web", Labels: naming.Labels("p", "staging", "web", 2), Replicas: &one,
+	},
+		docker.Task{ID: "t1oldoldoldo", Slot: 1, State: docker.TaskShutdown, DesiredState: docker.TaskShutdown, CreatedAt: at,
+			Labels: naming.Labels("p", "staging", "web", 1)},
+		docker.Task{ID: "t2newnewnewn", Slot: 1, State: docker.TaskRunning, DesiredState: docker.TaskRunning, CreatedAt: at.Add(time.Hour),
+			Labels: naming.Labels("p", "staging", "web", 2)})
+	e.f.AppendServiceLogs("p_staging_web_web",
+		docker.LogLine{Time: at.Add(time.Minute), Stream: docker.StreamStdout, TaskID: "t1oldoldoldo", Text: "del deploy 1"},
+		docker.LogLine{Time: at.Add(time.Hour + time.Second), Stream: docker.StreamStdout, TaskID: "t2newnewnewn", Text: "del deploy 2"},
+		docker.LogLine{Time: at.Add(time.Hour + 2*time.Second), Stream: docker.StreamStdout, TaskID: "t1oldoldoldo", Text: "del deploy 1, tarde"})
+
+	w := e.do("GET", webPath+"/logs?service=web&deploy=nope", nil, e.s)
+	expect(t, "deploy=nope", w, http.StatusUnprocessableEntity, "invalid")
+	if body := httptestutil.Decode[map[string]map[string]string](t, w); body["error"]["message"] != "deploy: tiene que ser current" {
+		t.Fatalf("deploy=nope: %s", w.Body)
+	}
+
+	w = e.do("GET", webPath+"/logs?service=web&deploy=current", nil, e.s)
+	httptestutil.Expect(t, w, http.StatusOK)
+	events := strings.Split(strings.TrimSpace(w.Body.String()), "\n\n")
+	want := []string{
+		`event: log` + "\n" + `data: {"time":"2026-10-10T15:00:01Z","task":"web.1","stream":"stdout","line":"del deploy 2"}`,
+		"event: end\ndata: eof",
+	}
+	if !slices.Equal(events, want) {
+		t.Fatalf("deploy=current:\n%s", w.Body)
+	}
+	// Sin deploy, las tres.
+	w = e.do("GET", webPath+"/logs?service=web", nil, e.s)
+	httptestutil.Expect(t, w, http.StatusOK)
+	if n := strings.Count(w.Body.String(), "event: log\n"); n != 3 || !strings.Contains(w.Body.String(), "del deploy 1, tarde") {
+		t.Fatalf("sin deploy:\n%s", w.Body)
 	}
 }
 
