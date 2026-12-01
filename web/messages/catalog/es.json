@@ -103,6 +103,8 @@
 	"catalog_error_compose_empty": "El compose no puede estar vacío.",
 	"catalog_error_compose_too_large": "El compose supera 256 KiB.",
 	"catalog_error_timeout": "Entre 30 y 3600 segundos.",
+	"catalog_error_retention_deploys": "Debe estar entre 0 y 100.",
+	"catalog_error_retention_days": "Debe estar entre 0 y 365.",
 	"catalog_error_unclosed_quote": "Hay una comilla sin cerrar.",
 
 	"catalog_spec_image_required": "Es obligatoria (hasta 512 caracteres).",
@@ -181,6 +183,14 @@
 	"catalog_config_stored_problem": "La configuración guardada tiene un problema en {card}: {message}",
 	"catalog_unit_seconds": "s",
 	"catalog_unit_mb": "MB",
+
+	"catalog_retention_title": "Retención de logs",
+	"catalog_retention_description": "Se borra lo que no cumpla cualquiera de las dos. Se aplica cada hora y no requiere deploy.",
+	"catalog_retention_deploys": "Conservar los últimos N deploys",
+	"catalog_retention_days": "Borrar los logs de más de X días",
+	"catalog_retention_unlimited": "0 = sin límite",
+	"catalog_retention_saved": "Retención de logs guardada",
+	"catalog_retention_saved_body": "Se aplica en la próxima pasada, dentro de una hora. No requiere deploy.",
 
 	"catalog_delete_app_title": "Eliminar app",
 	"catalog_delete_app_description": "Elimina la app {app}, sus variables y su stack {stack}. No se puede deshacer.",

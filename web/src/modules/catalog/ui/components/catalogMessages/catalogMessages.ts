@@ -189,6 +189,10 @@ export function serverFieldMessage(field: string, backend: string): string {
 			return specMessages.cpus()
 		case 'deployTimeoutSeconds':
 			return m.catalog_error_timeout()
+		case 'logRetentionDeploys':
+			return m.catalog_error_retention_deploys()
+		case 'logRetentionDays':
+			return m.catalog_error_retention_days()
 		// Al guardar, catalog valida el compose con las reglas de §6.3 del diseño (contrato
 		// §2.12): el motivo del backend nombra la clave (`services.web.ports: …`) y dice por
 		// qué; el panel no tiene un texto propio para cada regla.

@@ -5,6 +5,7 @@
 	import { composeServiceDetails, composeServiceWarning } from '../../components/catalogMessages'
 	import { ConfigHeader } from '../../components/configHeader'
 	import { DeleteAppCard } from '../deleteApp'
+	import { LogRetentionCard } from '../logRetention'
 	import { ComposeConfigViewModel } from './ComposeConfig.viewModel.svelte.ts'
 	import {
 		actions as actionsClass,
@@ -204,5 +205,6 @@
 		</aside>
 	</div>
 
+	<LogRetentionCard vm={vm.retention} id="c-logs" />
 	<DeleteAppCard appRef={vm.ref} id="c-del" />
 </div>

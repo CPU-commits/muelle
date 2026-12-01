@@ -178,6 +178,51 @@ describe('catálogo contra el backend simulado', () => {
 		).rejects.toMatchObject({ field: 'deployTimeoutSeconds' })
 	})
 
+	it('la retención de logs viaja sola, vuelve guardada y no deja cambios pendientes (§2.13)', async () => {
+		const nats = appRefFrom('auditfy', 'staging', 'nats')
+		const before = await catalogUseCases.getApp(nats)
+		expect(before).toMatchObject({
+			logRetentionDeploys: 0,
+			logRetentionDays: 0,
+			pendingChanges: false,
+		})
+
+		const saved = await catalogUseCases.updateApp({
+			ref: nats,
+			changes: { logRetentionDeploys: 10, logRetentionDays: 30 },
+		})
+
+		expect(saved).toMatchObject({
+			logRetentionDeploys: 10,
+			logRetentionDays: 30,
+			pendingChanges: false,
+			configChangedAt: before.configChangedAt,
+		})
+		expect(await catalogUseCases.getApp(nats)).toEqual(saved)
+	})
+
+	it('un 422 de la retención llega a su campo, en nombres del dominio', async () => {
+		server.use(
+			http.patch(api('/projects/:p/stages/:s/apps/:a'), () =>
+				invalid('log_retention_days', 'debe estar entre 0 y 365'),
+			),
+		)
+
+		await expect(
+			catalogUseCases.updateApp({ ref: stagingApi, changes: { logRetentionDays: 30 } }),
+		).rejects.toMatchObject({ field: 'logRetentionDays', message: 'debe estar entre 0 y 365' })
+
+		server.resetHandlers()
+		server.use(
+			http.patch(api('/projects/:p/stages/:s/apps/:a'), () =>
+				invalid('log_retention_deploys', 'debe estar entre 0 y 100'),
+			),
+		)
+		await expect(
+			catalogUseCases.updateApp({ ref: stagingApi, changes: { logRetentionDeploys: 3 } }),
+		).rejects.toMatchObject({ field: 'logRetentionDeploys' })
+	})
+
 	it('el mock valida el compose al guardar, como el backend (§6.3 del diseño)', async () => {
 		const agents = appRefFrom('aumi-agents', 'staging', 'agents')
 		const ports = 'services:\n  gateway:\n    image: nginx\n    ports: ["80:80"]\n'

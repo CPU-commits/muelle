@@ -3,6 +3,7 @@ import type { AppChanges, CatalogDeps } from '../repositories/catalogRepository'
 import { parseAppSpec } from '../value-objects/appSpec'
 import { parseComposeYaml } from '../value-objects/composeYaml'
 import { parseDeployTimeout } from '../value-objects/deployTimeout'
+import { parseLogRetentionDays, parseLogRetentionDeploys } from '../value-objects/logRetention'
 
 export interface UpdateAppInput {
 	ref: AppRef
@@ -11,7 +12,8 @@ export interface UpdateAppInput {
 
 /**
  * Guarda cambios de configuración. No redespliega: el spec o el compose nuevos quedan
- * como "cambios pendientes" hasta el próximo deploy (el timeout no cuenta como cambio).
+ * como "cambios pendientes" hasta el próximo deploy (el timeout y la retención de logs no
+ * cuentan como cambio).
  */
 export type UpdateApp = (input: UpdateAppInput) => Promise<App>
 
@@ -25,6 +27,12 @@ export function makeUpdateApp({ catalog }: CatalogDeps): UpdateApp {
 			...(changes.deployTimeoutSeconds === undefined
 				? {}
 				: { deployTimeoutSeconds: parseDeployTimeout(changes.deployTimeoutSeconds) }),
+			...(changes.logRetentionDeploys === undefined
+				? {}
+				: { logRetentionDeploys: parseLogRetentionDeploys(changes.logRetentionDeploys) }),
+			...(changes.logRetentionDays === undefined
+				? {}
+				: { logRetentionDays: parseLogRetentionDays(changes.logRetentionDays) }),
 		}
 		return catalog.updateApp(ref, valid)
 	}

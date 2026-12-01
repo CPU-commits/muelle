@@ -248,6 +248,28 @@ describe('ComposeConfigViewModel', () => {
 		expect(clean.cancel).not.toHaveBeenCalled()
 	})
 
+	it('la retención de logs se guarda sola, sin el YAML, y salir con ella cambiada pide confirmación', async () => {
+		const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+		const vm = await mount()
+		const [guard] = mocks.guards
+		if (!guard) throw new Error('el viewModel no registró beforeNavigate')
+
+		vm.retention.form.setFieldValue('deploys', '5')
+		// El YAML sigue sin cambios: el aviso de "Sin guardar" del editor no se prende.
+		expect(vm.isDirty).toBe(false)
+		const dirty = navigation()
+		guard(dirty)
+		expect(confirm).toHaveBeenCalledWith(m.catalog_unsaved_confirm())
+		expect(dirty.cancel).toHaveBeenCalled()
+
+		await vm.retention.form.handleSubmit()
+		expect(mocks.updateApp).toHaveBeenCalledWith({ ref, changes: { logRetentionDeploys: 5 } })
+		confirm.mockClear()
+		const after = navigation()
+		guard(after)
+		expect(confirm).not.toHaveBeenCalled()
+	})
+
 	it('si la persona dice que no, la navegación se cancela; al cerrar la pestaña, avisa el navegador', async () => {
 		const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
 		const vm = await mount()

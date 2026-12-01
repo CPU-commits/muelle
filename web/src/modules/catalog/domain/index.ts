@@ -31,7 +31,12 @@ export type { Project } from './entities/project'
 export { projectInitial } from './entities/project'
 export type { Stage } from './entities/stage'
 export { stageNetwork } from './entities/stage'
-export type { ComposeProblem, ProjectNameProblem, SlugProblem } from './errors/catalogErrors'
+export type {
+	ComposeProblem,
+	LogRetentionField,
+	ProjectNameProblem,
+	SlugProblem,
+} from './errors/catalogErrors'
 export {
 	AppDeployStopping,
 	AppHasDomains,
@@ -39,6 +44,7 @@ export {
 	InvalidAppSpec,
 	InvalidCompose,
 	InvalidDeployTimeout,
+	InvalidLogRetention,
 	InvalidProjectName,
 	InvalidSlug,
 	KindMismatch,
@@ -116,6 +122,13 @@ export {
 	isValidDeployTimeout,
 	parseDeployTimeout,
 } from './value-objects/deployTimeout'
+export {
+	isValidLogRetentionDays,
+	isValidLogRetentionDeploys,
+	LOG_RETENTION,
+	parseLogRetentionDays,
+	parseLogRetentionDeploys,
+} from './value-objects/logRetention'
 export { PROJECT_NAME_MAX, parseProjectName, projectNameProblem } from './value-objects/projectName'
 export type { AppSlug, ProjectSlug, StageSlug } from './value-objects/slugs'
 export {

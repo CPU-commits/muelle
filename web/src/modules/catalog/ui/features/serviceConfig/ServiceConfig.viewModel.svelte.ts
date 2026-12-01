@@ -10,6 +10,7 @@ import {
 	type ServiceApp,
 } from '../../../domain'
 import { guardUnsavedChanges } from '../../components/unsavedGuard'
+import { LogRetentionViewModel } from '../logRetention'
 import { createSectionForm, sectionMessages } from './sectionForm.svelte.ts'
 import {
 	EMPTY_VOLUME,
@@ -28,6 +29,7 @@ export const SECTION_IDS = {
 	health: 'c-health',
 	volumes: 'c-vol',
 	resources: 'c-res',
+	logs: 'c-logs',
 	delete: 'c-del',
 } as const
 
@@ -46,6 +48,8 @@ export class ServiceConfigViewModel {
 	readonly health
 	readonly volumes
 	readonly resources
+	/** "Retención de logs": se guarda sola, sin el spec (no es un cambio de configuración). */
+	readonly retention
 	/** La tarjeta que se está leyendo, para la subnav (`<SubNavLayout spy>`). */
 	readonly sections = new SectionSpy(Object.values(SECTION_IDS), {
 		initial: page.url.hash.slice(1),
@@ -64,6 +68,7 @@ export class ServiceConfigViewModel {
 		this.health = createSectionForm(app, healthSection)
 		this.volumes = createSectionForm(app, volumesSection)
 		this.resources = createSectionForm(app, resourcesSection)
+		this.retention = new LogRetentionViewModel(app)
 		this.#healthValues = this.health.form.useSelector((state) => state.values)
 		this.#editedPort = this.run.form.useSelector((state) => state.values.port)
 		this.#volumeCount = this.volumes.form.useSelector((state) => state.values.volumes.length)
@@ -76,7 +81,7 @@ export class ServiceConfigViewModel {
 
 	/** Alguna tarjeta tiene cambios sin guardar. */
 	get isDirty(): boolean {
-		return this.#pristine.some((pristine) => !pristine.current)
+		return this.#pristine.some((pristine) => !pristine.current) || this.retention.isDirty
 	}
 
 	readonly healthOptions = [
@@ -100,6 +105,7 @@ export class ServiceConfigViewModel {
 			[SECTION_IDS.health, m.catalog_config_health()],
 			[SECTION_IDS.volumes, m.catalog_config_volumes()],
 			[SECTION_IDS.resources, m.catalog_config_resources()],
+			[SECTION_IDS.logs, m.catalog_retention_title()],
 			[SECTION_IDS.delete, m.catalog_delete_app_title()],
 		]
 		return items.map(([id, label]) => ({

@@ -26,6 +26,8 @@ export interface AppChanges {
 	readonly spec?: AppSpec
 	readonly composeYaml?: string
 	readonly deployTimeoutSeconds?: number
+	readonly logRetentionDeploys?: number
+	readonly logRetentionDays?: number
 }
 
 // El puerto del catálogo. La implementación HTTP traduce los `error.code` del backend a

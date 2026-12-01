@@ -246,6 +246,25 @@ describe('ServiceConfigViewModel', () => {
 		expect(after.cancel).not.toHaveBeenCalled()
 	})
 
+	it('la retención de logs es una tarjeta más: se guarda sola, sin el spec, y cuenta como cambio', async () => {
+		const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+		const vm = await mount()
+		const [guard] = mocks.guards
+		if (!guard) throw new Error('el viewModel no registró beforeNavigate')
+
+		vm.retention.form.setFieldValue('days', '14')
+		expect(vm.isDirty).toBe(true)
+		const dirty = linkNavigation()
+		guard(dirty)
+		expect(confirm).toHaveBeenCalledWith(m.catalog_unsaved_confirm())
+		expect(dirty.cancel).toHaveBeenCalled()
+
+		await vm.retention.form.handleSubmit()
+		expect(mocks.updateApp).toHaveBeenCalledWith({ ref, changes: { logRetentionDays: 14 } })
+		expect(vm.isDirty).toBe(false)
+		expect(vm.navItems.map((item) => item.label)).toContain(m.catalog_retention_title())
+	})
+
 	describe('la nav de secciones', () => {
 		const activeLabel = (vm: ServiceConfigViewModel) =>
 			vm.navItems.find((item) => item.active)?.label
